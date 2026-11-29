@@ -1,4 +1,6 @@
-use builder_core::{BuilderHistory, PoseState};
+use builder_core::BuilderHistory;
+#[cfg(test)]
+use builder_core::PoseState;
 use flutter_rust_bridge::frb;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -33,8 +35,8 @@ struct RigPose {
     hand_open: f32,
 }
 
-impl Default for RigPose {
-    fn default() -> Self {
+impl RigPose {
+    fn new() -> Self {
         Self {
             mode: BridgeRigMode::None,
             selected_bone: None,
@@ -102,7 +104,7 @@ pub struct NativeRigSession {
 impl NativeRigSession {
     pub fn create() -> Self {
         Self {
-            history: Mutex::new(BuilderHistory::new(RigPose::default())),
+            history: Mutex::new(BuilderHistory::new(RigPose::new())),
             gesture_active: Mutex::new(false),
         }
     }
@@ -118,7 +120,7 @@ impl NativeRigSession {
             .history
             .lock()
             .map_err(|_| "Rig history lock was poisoned")?;
-        *history = BuilderHistory::new(RigPose::default());
+        *history = BuilderHistory::new(RigPose::new());
         *self
             .gesture_active
             .lock()
@@ -281,7 +283,8 @@ impl NativeRigSession {
         Ok(state_from_history(&history, false))
     }
 
-    pub fn pose_state(&self, rig_signature: Option<String>) -> Result<PoseState, String> {
+    #[cfg(test)]
+    fn pose_state(&self, rig_signature: Option<String>) -> Result<PoseState, String> {
         let history = self.history.lock().map_err(|_| "Rig history lock was poisoned")?;
         Ok(PoseState {
             rig_signature,
