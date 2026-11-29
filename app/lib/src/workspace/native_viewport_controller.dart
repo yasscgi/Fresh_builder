@@ -386,7 +386,7 @@ class NativeViewportController extends ChangeNotifier {
     final session = _session;
     if (session == null || _error != null) return null;
     try {
-      final result = await session.exportRepaired3mf(path: path);
+      final result = await session.exportRepairedThreeMf(path: path);
       _sceneError = null;
       return result;
     } catch (error) {
@@ -414,7 +414,7 @@ class NativeViewportController extends ChangeNotifier {
     final session = _session;
     if (session == null || _error != null) return null;
     try {
-      final result = await session.exportCurrent3mf(path: path);
+      final result = await session.exportCurrentThreeMf(path: path);
       _sceneError = null;
       return result;
     } catch (error) {
