@@ -1,10 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fresh_builder_viewport_texture/fresh_builder_viewport_texture.dart';
 
 import 'src/cloud/builder_asset_disk_cache.dart';
@@ -1878,7 +1875,7 @@ class _RigPanel extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                       onTap: () {},
                       child: Container(
-                        minHeight: 52,
+                        constraints: const BoxConstraints(minHeight: 52),
                         padding: const EdgeInsets.all(7),
                         decoration: BoxDecoration(
                           color: colors.surfaceContainerHighest.withValues(alpha: 0.24),
@@ -2611,7 +2608,7 @@ class _HandStateButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        minHeight: 58,
+        constraints: const BoxConstraints(minHeight: 58),
         decoration: BoxDecoration(
           color: selected
               ? colors.primary.withValues(alpha: 0.16)
