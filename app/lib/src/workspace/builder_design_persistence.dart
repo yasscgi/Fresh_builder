@@ -292,9 +292,9 @@ final class BuilderDesignPersistence {
       invalidIndices: report.invalidIndices,
       inconsistentWindingEdges: report.inconsistentWindingEdges,
       connectedComponents: report.connectedComponents,
-      sizeXmm: report.sizeXmm,
-      sizeYmm: report.sizeYmm,
-      sizeZmm: report.sizeZmm,
+      sizeXmm: report.sizeXMillimeters,
+      sizeYmm: report.sizeYMillimeters,
+      sizeZmm: report.sizeZMillimeters,
       watertight: report.watertight,
     );
   }
