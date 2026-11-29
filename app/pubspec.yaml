@@ -14,7 +14,7 @@ dependencies:
   fresh_builder_viewport_texture:
     path: packages/fresh_builder_viewport_texture
   supabase_flutter: 2.18.0
-  http: 1.5.0
+  http: 1.6.0
   path_provider: 2.1.5
   crypto: 3.0.6
 
