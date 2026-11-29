@@ -170,9 +170,9 @@ pub struct BridgePrintValidation {
     pub invalid_indices: u32,
     pub inconsistent_winding_edges: u32,
     pub connected_components: u32,
-    pub size_x_mm: f32,
-    pub size_y_mm: f32,
-    pub size_z_mm: f32,
+    pub size_x_millimeters: f32,
+    pub size_y_millimeters: f32,
+    pub size_z_millimeters: f32,
     pub watertight: bool,
 }
 
@@ -791,7 +791,7 @@ impl NativeViewportSession {
         })
     }
 
-    pub fn export_repaired_3mf(
+    pub fn export_repaired_three_mf(
         &self,
         path: String,
     ) -> Result<BridgeExportStatus, String> {
@@ -837,9 +837,9 @@ impl NativeViewportSession {
             invalid_indices: report.invalid_indices.min(u32::MAX as u64) as u32,
             inconsistent_winding_edges: report.inconsistent_winding_edges.min(u32::MAX as u64) as u32,
             connected_components: report.connected_components,
-            size_x_mm: report.size_meters[0] * 1000.0,
-            size_y_mm: report.size_meters[1] * 1000.0,
-            size_z_mm: report.size_meters[2] * 1000.0,
+            size_x_millimeters: report.size_meters[0] * 1000.0,
+            size_y_millimeters: report.size_meters[1] * 1000.0,
+            size_z_millimeters: report.size_meters[2] * 1000.0,
             watertight: report.watertight(),
         })
     }
@@ -868,7 +868,7 @@ impl NativeViewportSession {
         })
     }
 
-    pub fn export_current_3mf(
+    pub fn export_current_three_mf(
         &self,
         path: String,
     ) -> Result<BridgeExportStatus, String> {
