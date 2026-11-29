@@ -352,7 +352,10 @@ impl GpuContext {
 #[cfg(test)]
 mod tests {
     use super::model_transform_matrix;
-    use crate::transform_point;
+    use crate::{
+        blend_skin_matrices, euler_xyz_matrix, identity_matrix, transform_point, RenderScene,
+        SkeletonPose,
+    };
 
     #[test]
     fn baked_current_scene_matches_current_skin_pose_and_model_transform() {
