@@ -297,7 +297,7 @@ impl ViewportRenderer {
             .map_err(|_| "Viewport readback timed out".to_owned())?
             .map_err(|error| format!("Viewport buffer map failed: {error}"))?;
 
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().map_err(|error| format!("Viewport mapped range failed: {error:?}"))?;
         let mut pixels =
             Vec::with_capacity(unpadded_bytes_per_row * self.height as usize);
         for row in mapped.chunks(padded_bytes_per_row).take(self.height as usize) {
@@ -375,7 +375,7 @@ impl ViewportRenderer {
             .map_err(|_| "Depth readback timed out".to_owned())?
             .map_err(|error| format!("Depth buffer map failed: {error}"))?;
 
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().map_err(|error| format!("Depth mapped range failed: {error:?}"))?;
         let mut depth = Vec::with_capacity(self.width as usize * self.height as usize);
         for row in mapped.chunks(padded_bytes_per_row).take(self.height as usize) {
             for chunk in row[..unpadded_bytes_per_row].chunks_exact(bytes_per_pixel) {
