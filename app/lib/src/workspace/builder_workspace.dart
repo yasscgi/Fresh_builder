@@ -21,14 +21,14 @@ class BuilderWorkspaceController extends ChangeNotifier {
   String get viewPreset => _viewPreset;
 
   void setViewPreset(String value) {
-    if (_viewPreset == value) return;
+    if (_busy || _viewPreset == value) return;
     _viewPreset = value;
     _status = '${value.toUpperCase()} view';
     notifyListeners();
   }
 
   void markOrbit() {
-    if (_navigationLocked || _status == 'Orbit view') return;
+    if (_busy || _navigationLocked || _status == 'Orbit view') return;
     _status = 'Orbit view';
     notifyListeners();
   }
