@@ -222,10 +222,15 @@ struct NativeViewportSessionInner {
 }
 
 impl NativeViewportSessionInner {
-    fn fit_first_scene(&mut self, scene: &RenderScene) {
+    fn fit_first_scene(&mut self, scene: &RenderScene, gpu_scene: &GpuScene) {
         if !self.scenes.is_empty() { return; }
         let (w, h) = self.renderer.size();
-        fit_camera_to_geometry(&mut self.camera, scene, w as f32 / h.max(1) as f32);
+        // FBX skin matrices can move the mesh far from its raw bind-pose bounds.
+        // Fit the actual deformed world-space geometry used by the renderer.
+        match gpu_scene.baked_current_scene() {
+            Ok(baked) if !baked.meshes.is_empty() => fit_camera_to_geometry(&mut self.camera, &baked, w as f32 / h.max(1) as f32),
+            _ => fit_camera_to_geometry(&mut self.camera, scene, w as f32 / h.max(1) as f32),
+        }
     }
 
     fn render_frame(&self) {
@@ -446,7 +451,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
-                inner.fit_first_scene(&scene);
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -472,7 +477,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
-                inner.fit_first_scene(&scene);
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -494,7 +499,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
-                inner.fit_first_scene(&scene);
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -1125,6 +1130,8 @@ impl NativeViewportSession {
     /// used by the Flutter bridge, independently of native texture registration.
     pub fn read_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
         let inner = self.lock_inner()?;
+        // Always read the current scene and camera, not a previously cleared target.
+        inner.render_frame();
         let (width, height) = inner.renderer.size();
         let rgba = inner.renderer.read_rgba8()?;
         Ok(BridgeViewportFrame { width, height, rgba })
