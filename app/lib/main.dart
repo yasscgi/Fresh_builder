@@ -225,7 +225,8 @@ class _BuilderPageState extends State<BuilderPage> {
       );
     } catch (error) {
       if (!mounted) return;
-      _workspace.setBusy(false, status: 'Base character load failed');
+      setState(() => _cloudError = 'Base model load failed: $error');
+      _workspace.setBusy(false, status: 'Base model load failed');
     }
   }
 
@@ -2765,6 +2766,8 @@ class BuilderViewport extends StatelessWidget {
               children: [
                 if (textureId != null)
                   FreshBuilderTextureView(textureId: textureId)
+                else if (nativeController.frameImage != null)
+                  RawImage(image: nativeController.frameImage, fit: BoxFit.fill, filterQuality: FilterQuality.low)
                 else
                   CustomPaint(
                     painter: _ViewportPainter(
@@ -2798,7 +2801,7 @@ class BuilderViewport extends StatelessWidget {
                     sceneKey: rigSceneKey,
                     chains: ikChains,
                   ),
-                if (nativeController.textureError != null)
+                if (nativeController.error != null || nativeController.sceneError != null || nativeController.textureError != null)
                   Positioned(
                     left: 12,
                     right: 12,
@@ -2814,7 +2817,7 @@ class BuilderViewport extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          'Native texture unavailable · using Flutter fallback',
+                          nativeController.error ?? nativeController.sceneError ?? nativeController.textureError ?? '',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 9,
