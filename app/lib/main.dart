@@ -1005,7 +1005,7 @@ class _BuilderPageState extends State<BuilderPage> {
 
   void _openPoseCategory() {
     final categories = _cloudNavigationCategories;
-    final index = categories.indexWhere((category) => category != null && (category.type.toLowerCase() == 'pose' || category.slug.toLowerCase().contains('pose')));
+    final index = categories.indexWhere((category) => category == null || category.type.toLowerCase() == 'pose' || category.slug.toLowerCase().contains('pose'));
     if (index >= 0) _selectCategory(index);
   }
 
