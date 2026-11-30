@@ -14,6 +14,7 @@ import 'src/cloud/cloud_asset_dock.dart';
 import 'src/cloud/cloud_product_picker_button.dart';
 import 'src/cloud/supabase_bootstrap.dart';
 import 'src/rust/api/rig.dart';
+import 'src/rust/api/builder.dart' show BridgeMaterialSet;
 import 'src/rust/frb_generated.dart';
 import 'src/workspace/asset_transform_ui.dart';
 import 'src/workspace/builder_design_autosave.dart';
