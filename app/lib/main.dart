@@ -1170,30 +1170,40 @@ class _BuilderPageState extends State<BuilderPage> {
     return sceneKey;
   }
 
+  String? _activeTransformSceneKey;
+
   void _beginSelectedAssetTransform() {
+    if (_workspace.busy || _workspace.navigationLocked) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
+    _activeTransformSceneKey = sceneKey;
     _workspace.beginAssetTransformGesture();
     _nativeViewport.beginSceneTransformGesture(sceneKey);
   }
 
   Future<void> _commitSelectedAssetTransform() async {
-    final sceneKey = _selectedTransformSceneKey;
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
     try {
       await _nativeViewport.commitSceneTransformGesture(sceneKey);
+    } catch (error) {
+      if (mounted) setState(() => _assetError = 'Transform failed: $error');
     } finally {
+      _activeTransformSceneKey = null;
       _workspace.commitAssetTransformGesture();
       _scheduleLocalAutosave();
     }
   }
 
   Future<void> _cancelSelectedAssetTransform() async {
-    final sceneKey = _selectedTransformSceneKey;
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
     try {
       await _nativeViewport.cancelSceneTransformGesture(sceneKey);
+    } catch (error) {
+      if (mounted) setState(() => _assetError = 'Transform cancellation failed: $error');
     } finally {
+      _activeTransformSceneKey = null;
       _workspace.cancelAssetTransformGesture();
     }
   }
@@ -1212,19 +1222,15 @@ class _BuilderPageState extends State<BuilderPage> {
     _scheduleLocalAutosave();
   }
 
-  Future<void> _updateSelectedAssetTransform(
-    NativeSceneTransform transform,
-  ) async {
-    final sceneKey = _selectedTransformSceneKey;
+  Future<void> _updateSelectedAssetTransform(NativeSceneTransform transform) async {
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
-    await _nativeViewport.setSceneTransform(
-      sceneKey: sceneKey,
-      transform: transform,
-    );
-    _workspace.setBusy(
-      false,
-      status: 'Asset transform updated',
-    );
+    try {
+      await _nativeViewport.setSceneTransform(sceneKey: sceneKey, transform: transform);
+    } catch (_) {
+      // The controller exposes sceneError. The gesture completion reports
+      // the failure once, rather than rebuilding the UI for each mouse event.
+    }
   }
 
   double _metersPerUnit(BuilderAssetChoice choice) {
@@ -1265,7 +1271,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _openProduct(BuilderProductSummary product) async {
-    if (_cloudLoading || _assetLoading || !mounted) return;
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked || !mounted) return;
     setState(() {
       _selectedProduct = product;
       _cloudLoading = true;
