@@ -84,12 +84,17 @@ class _BuilderLibraryState extends State<_BuilderLibrary> {
             if (products.isEmpty) return const Center(child: Text('No matching Builder products.'));
             return GridView.builder(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 240, mainAxisExtent: 220, crossAxisSpacing: 10, mainAxisSpacing: 10),
+                maxCrossAxisExtent: 260, mainAxisExtent: 236, crossAxisSpacing: 14, mainAxisSpacing: 14),
               itemCount: products.length,
               itemBuilder: (context, i) {
                 final p = products[i];
                 final uri = Uri.tryParse(p.imageUrl ?? '');
-                return Card(clipBehavior: Clip.antiAlias, child: InkWell(
+                final colors = Theme.of(context).colorScheme;
+                final active = widget.selected?.id == p.id;
+                return Card(elevation: 0, shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: active ? colors.primary : colors.outlineVariant, width: active ? 2 : 1),
+                ), clipBehavior: Clip.antiAlias, child: InkWell(
                   onTap: () async {
                     if (p.canOpen) {
                       Navigator.pop(context, p);
@@ -108,15 +113,21 @@ class _BuilderLibraryState extends State<_BuilderLibrary> {
                       ? Image.network(uri.toString(), fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => const Icon(Icons.view_in_ar, size: 48))
                       : const Icon(Icons.view_in_ar, size: 48)),
-                    Padding(padding: const EdgeInsets.all(8), child: Column(
+                    Padding(padding: const EdgeInsets.all(12), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                         const SizedBox(height: 4),
-                        Text(p.canOpen
-                          ? (p.creditsEnabled ? 'Preview · credit export on web' : 'Open in Builder')
-                          : 'Locked · open on website',
-                          style: Theme.of(context).textTheme.bodySmall),
+                        Row(children: [
+                          Icon(p.canOpen ? Icons.check_circle_outline : Icons.lock_outline,
+                            size: 15, color: p.canOpen ? colors.primary : colors.onSurfaceVariant),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text(active ? 'Current product' : p.canOpen
+                            ? (p.creditsEnabled ? 'Credit preview' : 'Open in Builder')
+                            : 'Unlock on website',
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall)),
+                        ]),
                       ],
                     )),
                   ]),
