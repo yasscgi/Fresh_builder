@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'native_viewport_controller.dart';
+import 'builder_3d_icon.dart';
 
 enum BuilderTool { select, move, rotate, scale }
 
@@ -157,7 +158,7 @@ class BuilderToolRail extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             width: compact ? 42 : 54,
-            height: compact ? 44 : 58,
+            height: compact ? 50 : 62,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(compact ? 11 : 14),
               color: active
@@ -180,11 +181,7 @@ class BuilderToolRail extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  icon,
-                  size: compact ? 16 : 18,
-                  color: active ? colors.onPrimary : colors.onSurfaceVariant,
-                ),
+                Builder3DIcon(tool.name, size: compact ? 25 : 32, fallback: icon, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                 const SizedBox(height: 2),
                 Text(
                   tooltip,
