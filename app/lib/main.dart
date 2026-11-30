@@ -248,16 +248,14 @@ class _BuilderPageState extends State<BuilderPage> {
         metersPerUnit: _metersPerUnit(choice),
         onProgress: progress,
       );
-      _sceneSelections[sceneKey] = choice;
-      _scheduleLocalAutosave();
       if (!mounted) return;
-      final nativeScene = _nativeViewport.sceneStatus;
-      _workspace.setBusy(
-        false,
-        status: nativeScene?.loadedToGpu == true
-            ? 'Base character GPU ready'
-            : 'Base character ready',
-      );
+      if (!_nativeViewport.hasLoadedScene(sceneKey) || !_nativeViewport.textureAvailable) {
+        throw StateError('Base model did not reach the visible viewport.');
+      }
+      _sceneSelections[sceneKey] = choice;
+      setState(() { _selectedAsset = choice; _cachedAsset = local; _cloudError = null; });
+      _scheduleLocalAutosave();
+      _workspace.setBusy(false, status: 'Base model rendered');
     } catch (error) {
       if (!mounted) return;
       setState(() => _cloudError = 'Base model load failed: $error');
@@ -947,7 +945,6 @@ class _BuilderPageState extends State<BuilderPage> {
       if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
       setState(() {
         _cachedAsset = local;
-        _assetLoading = false;
       });
 
       _workspace.setBusy(true, status: 'Loading native scene');
@@ -958,6 +955,11 @@ class _BuilderPageState extends State<BuilderPage> {
         metersPerUnit: _metersPerUnit(choice),
         onProgress: progress,
       );
+      if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
+      if (!_nativeViewport.hasLoadedScene(nativeSceneKey) || !_nativeViewport.textureAvailable) {
+        throw StateError('Asset did not reach the visible viewport.');
+      }
+      setState(() { _assetLoading = false; _cloudError = null; });
       _sceneSelections[nativeSceneKey] = choice;
       _scheduleLocalAutosave();
 
