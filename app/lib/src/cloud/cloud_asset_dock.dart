@@ -62,7 +62,7 @@ class _CloudAssetDockState extends State<CloudAssetDock> {
 
     final colors = Theme.of(context).colorScheme;
     return Container(
-      height: widget.compact ? 108 : 150,
+      height: widget.compact ? 108 : 156,
       decoration: _decoration(context),
       child: Column(
         children: [
@@ -79,8 +79,8 @@ class _CloudAssetDockState extends State<CloudAssetDock> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: widget.compact ? 9 : 10,
-                      fontWeight: FontWeight.w900,
+                      fontSize: widget.compact ? 11 : 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const Spacer(),
@@ -96,8 +96,8 @@ class _CloudAssetDockState extends State<CloudAssetDock> {
                     child: Text(
                       '${widget.assets.length}',
                       style: TextStyle(
-                        fontSize: widget.compact ? 7 : 8,
-                        fontWeight: FontWeight.w900,
+                        fontSize: widget.compact ? 10 : 12,
+                        fontWeight: FontWeight.w600,
                         color: colors.primary,
                       ),
                     ),
@@ -196,12 +196,12 @@ class _CloudAssetDockState extends State<CloudAssetDock> {
   BoxDecoration _decoration(BuildContext context) {
     return BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(12),
       border: Border.all(color: Theme.of(context).dividerColor),
       boxShadow: [
         BoxShadow(
           color: Colors.black.withValues(alpha: 0.09),
-          blurRadius: 28,
+          blurRadius: 8,
           offset: const Offset(0, -6),
         ),
       ],
@@ -229,10 +229,10 @@ class _AssetCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
 
     return SizedBox(
-      width: compact ? 64 : 86,
+      width: compact ? 76 : 116,
       child: Material(
         color: selected
-            ? colors.primary.withValues(alpha: 0.16)
+            ? colors.primaryContainer
             : colors.surfaceContainerHighest.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(11),
         child: InkWell(
@@ -257,7 +257,7 @@ class _AssetCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: compact ? 7 : 8,
+                    fontSize: compact ? 10 : 12,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -265,7 +265,7 @@ class _AssetCard extends StatelessWidget {
                   Text(
                     '${asset.variations.length}',
                     style: TextStyle(
-                      fontSize: compact ? 7 : 8,
+                      fontSize: compact ? 10 : 12,
                       color: colors.onSurfaceVariant,
                     ),
                   ),
