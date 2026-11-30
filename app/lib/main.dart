@@ -145,6 +145,7 @@ class _BuilderPageState extends State<BuilderPage> {
   BuilderAssetDiskCache? _assetCache;
   bool _cloudLoading = false;
   bool _assetLoading = false;
+  bool _printExportActive = false;
   String? _cloudError;
   String? _assetError;
   static const _persistence = BuilderDesignPersistence();
@@ -358,6 +359,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _showMaterials() async {
+    if (_printExportActive) return;
     if (_cloudLoading || _assetLoading) return;
     final selectedKey = _selectedAsset == null ? null : _nativeSceneKey(_selectedAsset!);
     final names = <String, String>{
@@ -369,6 +371,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _saveCurrentDesign() async {
+    if (_printExportActive) return;
     final product = _selectedProduct;
     if (product == null) {
       _workspace.setBusy(false, status: 'Select a product before saving');
@@ -407,12 +410,13 @@ class _BuilderPageState extends State<BuilderPage> {
   Future<void> _exportCurrentStl() => _runPrintExport('stl');
 
   Future<void> _runPrintExport(String format, {bool repaired = false}) async {
-    if (_workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
+    if (_printExportActive || _workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
     final product = _selectedProduct;
     if (product == null || _sceneSelections.isEmpty) {
       _workspace.setBusy(false,status:'Open a product and equip printable assets first.');
       return;
     }
+    _printExportActive = true;
     _workspace.setBusy(true,status:'Checking export access…');
     try {
       final service = NativePrintExport();
@@ -465,6 +469,7 @@ class _BuilderPageState extends State<BuilderPage> {
         actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Close'))],
       ));
     } finally {
+      _printExportActive = false;
       if(mounted && _workspace.busy) _workspace.setBusy(false,status:null);
     }
   }
@@ -496,6 +501,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _restoreCurrentDesign() async {
+    if (_printExportActive) return;
     final product = _selectedProduct;
     final cache = _assetCache;
     if (product == null || cache == null || _cloudData == null) {
@@ -592,6 +598,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _validateCurrentPrint() async {
+    if (_printExportActive) return;
     _workspace.setBusy(true, status: 'Validating printable geometry…');
     try {
       final report = await _persistence.validateCurrentPrint(
@@ -720,6 +727,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _setHandOpen(bool open) async {
+    if (_printExportActive) return;
     await _nativeRig.setHandOpen(open);
     if (_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
       final affected = await _nativeViewport.setSceneHandOpen(
@@ -750,6 +758,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _beginFkGesture() async {
+    if (_printExportActive) return;
     if (!_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) return;
     _workspace.beginPoseGesture();
     await _nativeRig.beginGesture();
@@ -1020,6 +1029,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
+    if (_printExportActive) return;
     if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
     if (choice.asset.type == 'pose' || choice.asset.role == 'pose') {
       await _applyPoseChoice(choice);
@@ -1159,6 +1169,7 @@ class _BuilderPageState extends State<BuilderPage> {
   String? _activeTransformSceneKey;
 
   void _beginSelectedAssetTransform() {
+    if (_printExportActive) return;
     if (_workspace.busy || _workspace.navigationLocked) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
@@ -1195,6 +1206,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _undoSelectedAssetTransform() async {
+    if (_printExportActive) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
     await _nativeViewport.undoSceneTransform(sceneKey);
@@ -1202,6 +1214,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _redoSelectedAssetTransform() async {
+    if (_printExportActive) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
     await _nativeViewport.redoSceneTransform(sceneKey);
@@ -1257,6 +1270,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _openProduct(BuilderProductSummary product) async {
+    if (_printExportActive) return;
     if (_cloudLoading || _assetLoading || _workspace.navigationLocked || !mounted) return;
     setState(() {
       _selectedProduct = product;

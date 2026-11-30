@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -103,6 +104,12 @@ class NativePrintExport {
       if(status==null || status.triangleCount<=0 || !await local.exists()) throw StateError('Native export produced no printable file.');
       final bytes=await local.readAsBytes();
       if(bytes.length<84) throw StateError('Native export produced an incomplete file.');
+      if(format=='stl') {
+        final count=ByteData.sublistView(bytes).getUint32(80,Endian.little);
+        if(count!=status.triangleCount || bytes.length!=84+count*50) throw StateError('STL triangle count or file length is invalid.');
+      } else if(bytes[0]!=0x50 || bytes[1]!=0x4b || bytes[2]!=3 || bytes[3]!=4) {
+        throw StateError('3MF package is invalid.');
+      }
       if(access.requiresCredits) {
         if(bytes.length>50*1024*1024) throw StateError('Credit exports are limited to 50 MB. Reduce model complexity.');
         final digest=sha256.convert(bytes).toString();
@@ -118,7 +125,7 @@ class NativePrintExport {
             final token=start['uploadToken']?.toString();
             if(bucket!='credit-exports' || path==null || token==null || token.isEmpty) throw StateError('Invalid signed upload response.');
             onProgress('Uploading printable file securely…');
-            await _client.storage.from(bucket!).uploadBinaryToSignedUrl(path,token,bytes).timeout(const Duration(minutes:3));
+            await _client.storage.from('credit-exports').uploadBinaryToSignedUrl(path,token,bytes).timeout(const Duration(minutes:3));
           }
           onProgress('Verifying and completing export…');
           completionAttempted=true;

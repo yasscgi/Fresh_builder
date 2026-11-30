@@ -62,6 +62,7 @@ fn build_model_xml(scene: &RenderScene) -> Result<String, String> {
             let x = x_m * 1000.0;
             let y = y_m * 1000.0;
             let z = z_m * 1000.0;
+            if ![x,y,z].iter().all(|v| v.is_finite()) { return Err("Print dimensions exceed numeric limits".into()); }
             out.push_str(&format!(r#"<vertex x="{x}" y="{y}" z="{z}"/>"#));
         }
         out.push_str("</vertices><triangles>");
@@ -78,11 +79,13 @@ fn build_model_xml(scene: &RenderScene) -> Result<String, String> {
         object_id += 1;
     }
 
-    out.push_str("</resources><build>");
+    // One build item prevents slicers from auto-arranging individual parts.
+    let assembly_id = object_id;
+    write!(out,r#"<object id="{assembly_id}" type="model" name="FreshBuilder Complete Model"><components>"#).unwrap();
     for id in 2..object_id {
-        out.push_str(&format!(r#"<item objectid="{id}"/>"#));
+        write!(out,r#"<component objectid="{id}"/>"#).unwrap();
     }
-    out.push_str("</build></model>");
+    write!(out,r#"</components></object></resources><build><item objectid="{assembly_id}"/></build></model>"#).unwrap();
     Ok(out)
 }
 
@@ -222,6 +225,8 @@ mod tests {
         assert!(xml.contains(r#"id="2" type="model" pid="1" pindex="0""#));
         assert!(xml.contains(r#"id="3" type="model" pid="1" pindex="1""#));
         assert!(!xml.contains(r#"objectid="1""#));
+        assert!(xml.contains(r#"<component objectid="2"/><component objectid="3"/>"#));
+        assert!(xml.contains(r#"<build><item objectid="4"/></build>"#));
     }
 
     #[test]

@@ -859,7 +859,7 @@ impl NativeViewportSession {
             return Err("Export path must not be empty".to_owned());
         }
         let (merged, scene_count) = self.baked_merged_scene()?;
-        let (repaired, _) = safe_repair_scene(&merged);
+        let (mut repaired, _) = safe_repair_scene(&merged);
         if repaired.is_empty() {
             return Err("Safe repair removed all printable geometry".to_owned());
         }
@@ -876,6 +876,7 @@ impl NativeViewportSession {
             .min(u32::MAX as u64) as u32;
         let mesh_count = repaired.meshes.len() as u32;
 
+        prepare_print_scene(&mut repaired)?;
         write_binary_stl(&repaired, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -893,7 +894,7 @@ impl NativeViewportSession {
             return Err("Export path must not be empty".to_owned());
         }
         let (merged, scene_count) = self.baked_merged_scene()?;
-        let (repaired, _) = safe_repair_scene(&merged);
+        let (mut repaired, _) = safe_repair_scene(&merged);
         if repaired.is_empty() {
             return Err("Safe repair removed all printable geometry".to_owned());
         }
@@ -910,6 +911,7 @@ impl NativeViewportSession {
             .min(u32::MAX as u64) as u32;
         let mesh_count = repaired.meshes.len() as u32;
 
+        prepare_print_scene(&mut repaired)?;
         write_3mf(&repaired, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -945,7 +947,7 @@ impl NativeViewportSession {
         if path.trim().is_empty() {
             return Err("Export path must not be empty".to_owned());
         }
-        let (merged, scene_count) = self.baked_merged_scene()?;
+        let (mut merged, scene_count) = self.baked_merged_scene()?;
         let triangle_count = merged
             .meshes
             .iter()
@@ -953,6 +955,7 @@ impl NativeViewportSession {
             .sum::<u64>()
             .min(u32::MAX as u64) as u32;
         let mesh_count = merged.meshes.len() as u32;
+        prepare_print_scene(&mut merged)?;
         write_binary_stl(&merged, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -969,7 +972,7 @@ impl NativeViewportSession {
         if path.trim().is_empty() {
             return Err("Export path must not be empty".to_owned());
         }
-        let (merged, scene_count) = self.baked_merged_scene()?;
+        let (mut merged, scene_count) = self.baked_merged_scene()?;
         let triangle_count = merged
             .meshes
             .iter()
@@ -977,6 +980,7 @@ impl NativeViewportSession {
             .sum::<u64>()
             .min(u32::MAX as u64) as u32;
         let mesh_count = merged.meshes.len() as u32;
+        prepare_print_scene(&mut merged)?;
         write_3mf(&merged, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -1379,6 +1383,35 @@ fn fit_camera_centers_small_offset_model() {
     assert!(camera.distance > 0.1 && camera.distance < 1.0);
 }
 
+// Builder world is right-handed Y-up; print files use Z-up. Center all
+// equipped parts together and ground the lowest vertex without changing size.
+fn prepare_print_scene(scene: &mut RenderScene) -> Result<(), String> {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for mesh in &scene.meshes {
+        for vertex in &mesh.vertices {
+            for axis in 0..3 {
+                let v = vertex.position[axis];
+                if !v.is_finite() { return Err("Print geometry has non-finite coordinates".into()); }
+                min[axis] = min[axis].min(v);
+                max[axis] = max[axis].max(v);
+            }
+        }
+    }
+    if !min[1].is_finite() { return Err("Print scene has no vertices".into()); }
+    let cx = min[0] * 0.5 + max[0] * 0.5;
+    let cz = min[2] * 0.5 + max[2] * 0.5;
+    for mesh in &mut scene.meshes {
+        for vertex in &mut mesh.vertices {
+            let [x,y,z] = vertex.position;
+            vertex.position = [x-cx, -(z-cz), y-min[1]];
+            let [nx,ny,nz] = vertex.normal;
+            vertex.normal = [nx,-nz,ny];
+        }
+    }
+    Ok(())
+}
+
 fn joint_is_depth_visible(
     depth: &[f32],
     width: u32,
@@ -1481,6 +1514,25 @@ impl From<Vec3> for BridgeVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_export_keeps_size_and_grounds_z_up() {
+        let mut scene=RenderScene::default();
+        scene.meshes.push(builder_render::RenderMesh {
+            vertices:vec![
+                builder_render::RenderVertex{position:[2.0,3.0,4.0],..Default::default()},
+                builder_render::RenderVertex{position:[2.2,3.5,4.4],..Default::default()},
+            ], ..Default::default()
+        });
+        prepare_print_scene(&mut scene).unwrap();
+        let a=scene.meshes[0].vertices[0].position;
+        let b=scene.meshes[0].vertices[1].position;
+        assert!(a[2].abs()<1e-6);
+        assert!((b[2]-0.5).abs()<1e-6);
+        assert!((a[0]+b[0]).abs()<1e-6);
+        assert!((a[1]+b[1]).abs()<1e-6);
+        assert!((b[0]-a[0]-0.2).abs()<1e-6);
+    }
 
     #[test]
     fn bridge_ik_uses_builder_core_solver() {
