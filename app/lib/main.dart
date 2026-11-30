@@ -1483,8 +1483,8 @@ class _BuilderPageState extends State<BuilderPage> {
                 ),
                 if (!desktop)
                   Positioned(
-                    right: 10,
-                    top: 178,
+                    right: 92,
+                    top: 88,
                     child: ListenableBuilder(
                       listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
@@ -1668,8 +1668,8 @@ class _BuilderPageState extends State<BuilderPage> {
           ),
         ),
         Positioned(
-          right: 8,
-          top: 178,
+          right: 90,
+          top: 88,
           child: ListenableBuilder(
             listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(

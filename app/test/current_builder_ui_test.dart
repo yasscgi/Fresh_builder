@@ -131,4 +131,30 @@ void main() {
     expect(preset, isNull);
   });
 
+  testWidgets('camera actions form a single vertical list under the cube', (tester) async {
+    var zoom=0.0;
+    var pan=false;
+    var fit=false;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Center(child:
+      CurrentBuilderViewControls(onView:(_){},onZoom:(v)=>zoom+=v,
+        onTogglePan:()=>pan=true,onFit:()=>fit=true)))));
+    final cube=tester.getCenter(find.byKey(const ValueKey('orientation-cube')));
+    var previous=cube;
+    for(final name in ['zoom-in','zoom-out','pan','fit-view']) {
+      final current=tester.getCenter(find.byKey(ValueKey('camera-action-$name')));
+      expect(current.dx,closeTo(cube.dx,0.1));
+      expect(current.dy,greaterThan(previous.dy));
+      previous=current;
+    }
+    await tester.tap(find.byKey(const ValueKey('camera-action-zoom-in')));
+    expect(zoom,1);
+    await tester.tap(find.byKey(const ValueKey('camera-action-zoom-out')));
+    expect(zoom,0);
+    await tester.tap(find.byKey(const ValueKey('camera-action-pan')));
+    expect(pan,isTrue);
+    await tester.tap(find.byKey(const ValueKey('camera-action-fit-view')));
+    expect(fit,isTrue);
+    expect(tester.takeException(),isNull);
+  });
+
 }

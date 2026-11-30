@@ -317,12 +317,7 @@ class CurrentBuilderViewControls extends StatelessWidget {
     final faces = _cubeFaces(yaw, pitch);
     return IgnorePointer(ignoring: disabled, child: Opacity(
       opacity: disabled ? .45 : 1,
-      child: Container(
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(color: colors.surface.withValues(alpha: .96),
-          borderRadius: BorderRadius.circular(20), border: Border.all(color: colors.primary.withValues(alpha:.14)),
-          boxShadow:[BoxShadow(color:const Color(0xff4c1d95).withValues(alpha:.10),blurRadius:16,offset:const Offset(0,5))]),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
           Semantics(label: 'Camera cube. Drag to orbit; tap a face to snap.',
             child: Tooltip(message: 'Drag to orbit · click a face',
               child: GestureDetector(
@@ -341,32 +336,29 @@ class CurrentBuilderViewControls extends StatelessWidget {
                   child:CustomPaint(size: const Size(76,76), painter: _OrientationCubePainter(faces, colors))),
               ),
             )),
-          const SizedBox(height: 4),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            _action(context,'zoom-in','Zoom in', onZoom == null ? null : () => onZoom!(1)),
-            _action(context,'zoom-out','Zoom out', onZoom == null ? null : () => onZoom!(-1)),
-          ]),
-          const SizedBox(height: 3),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            GestureDetector(
-              onPanUpdate: onPan == null ? null : (d) => onPan!(d.delta.dx, d.delta.dy),
-              child: _action(context,'pan','Pan · drag or toggle',onTogglePan, active: panActive),
-            ),
-            _action(context,'fit-view','Frame all models',onFit),
-          ]),
+          const SizedBox(height: 6),
+          _action(context,'zoom-in','Zoom in', onZoom == null ? null : () => onZoom!(1)),
+          const SizedBox(height: 6),
+          _action(context,'zoom-out','Zoom out', onZoom == null ? null : () => onZoom!(-1)),
+          const SizedBox(height: 6),
+          GestureDetector(
+            onPanUpdate: onPan == null ? null : (d) => onPan!(d.delta.dx, d.delta.dy),
+            child: _action(context,'pan','Pan · drag or toggle',onTogglePan, active: panActive),
+          ),
+          const SizedBox(height: 6),
+          _action(context,'fit-view','Frame all models',onFit),
         ]),
-      ),
     ));
   }
   Widget _action(BuildContext context, String name, String label, VoidCallback? onTap, {bool active = false}) {
     final colors = Theme.of(context).colorScheme;
-    return Tooltip(message: label, child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(8),
-      child: Container(width: 36, height: 36, decoration: BoxDecoration(
+    return Tooltip(message: label, child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14),
+      child: Container(key:ValueKey('camera-action-$name'),width: 44, height: 44, decoration: BoxDecoration(
         color: active ? colors.primaryContainer : colors.surface,
         border:Border.all(color:colors.primary.withValues(alpha:active ? .65 : .12)),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         boxShadow:[BoxShadow(color:colors.primary.withValues(alpha:.07),blurRadius:7,offset:const Offset(0,2))]),
-        child: Center(child:Builder3DIcon(name, size: 28)))));
+        child: Center(child:Builder3DIcon(name, size: 31)))));
   }
 }
 
