@@ -22,6 +22,7 @@ import 'src/workspace/builder_persistence_actions.dart';
 import 'src/workspace/builder_saved_designs_picker.dart';
 import 'src/workspace/builder_workspace.dart';
 import 'src/workspace/current_builder_ui.dart';
+import 'src/workspace/builder_3d_icon.dart';
 import 'src/workspace/native_rig_controller.dart';
 import 'src/workspace/native_viewport_controller.dart';
 import 'src/workspace/native_viewport_surface.dart';
@@ -1569,7 +1570,7 @@ class _TopBar extends StatelessWidget {
             Container(width: 36, height: 36,
               decoration: BoxDecoration(color: colors.primaryContainer,
                 borderRadius: BorderRadius.circular(10)),
-              child: Icon(Icons.view_in_ar_rounded, color: colors.onPrimaryContainer, size: 23)),
+              child: const Builder3DIcon('view-cube', size: 30)),
             if (wide) ...[
               const SizedBox(width: 10),
               const Text('FreshBuilder', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
