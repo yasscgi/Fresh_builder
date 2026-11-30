@@ -276,7 +276,7 @@ class _BuilderPageState extends State<BuilderPage> {
     final names = <String, String>{
       for (final entry in _sceneSelections.entries) entry.key: entry.value.name,
     };
-    await showDialog<void>(context: context, builder: (_) => _BuilderMaterialDialog(
+    await showDialog<void>(context: context, barrierColor: Colors.black12, builder: (_) => _BuilderMaterialDialog(
       viewport: _nativeViewport, selectedScene: selectedKey, assetNames: names,
     ));
   }
@@ -3667,6 +3667,8 @@ class _BuilderMaterialDialogState extends State<_BuilderMaterialDialog> {
     final colors = Theme.of(context).colorScheme;
     final hsv = HSVColor.fromColor(Color(0xff000000 | _draft));
     return AlertDialog(
+      alignment: Alignment.centerRight,
+      insetPadding: const EdgeInsets.all(16),
       title: const Row(children: [Icon(Icons.palette_outlined), SizedBox(width: 10), Expanded(child: Text('Colors & Material'))]),
       content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
