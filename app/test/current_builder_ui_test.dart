@@ -3,6 +3,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fresh_builder/src/workspace/current_builder_ui.dart';
 
 void main() {
+  testWidgets('desktop category rail stays readable and switches categories', (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true),
+      home: Scaffold(body: StatefulBuilder(builder: (context, setState) =>
+        CurrentBuilderCategoryRail(
+          categories: const [(Icons.layers_rounded, 'Base'), (Icons.checkroom_rounded, 'Accessories')],
+          selected: selected,
+          onSelect: (index) => setState(() => selected = index),
+        ),
+      )),
+    ));
+    await tester.tap(find.text('Accessories'));
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('mobile category navigator switches active category', (tester) async {
     var selected = 0;
 
