@@ -194,4 +194,27 @@ void main() {
 
     expect(chains, isEmpty);
   });
+  test('native web preset maps semantic Mixamo names and skips binding helpers', () {
+    final result=resolvePresetRotations(data:null,jointNames:const [
+      'mixamorig:RightArm','mixamorig:RightForeArm','mixamorig:Spine2','__freshstl_bind_42'
+    ],pose:{
+      'format':'freshstl_pose_v1',
+      'bones':{
+        'rightUpperArm':{'rotation':[0.4,0.2,-0.1]},
+        'rightLowerArm':{'rotation':[0,0.6,0]},
+        'chest':{'rotation':[0,0,0.2]},
+        'leftFoot':{'rotation':[0,0,0]},
+      }
+    });
+    expect(result.keys,containsAll(['mixamorig:RightArm','mixamorig:RightForeArm','mixamorig:Spine2']));
+    expect(result.length,3);
+    expect(result['mixamorig:RightArm'],[0.4,0.2,-0.1]);
+  });
+
+  test('native web preset rejects an unrelated rig', () {
+    expect(()=>resolvePresetRotations(data:null,jointNames:const ['other'],
+      pose:{'format':'freshstl_pose_v1','bones':{'rightUpperArm':{'rotation':[1,0,0]}}}),
+      throwsFormatException);
+  });
+
 }
