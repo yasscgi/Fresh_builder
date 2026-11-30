@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -38,6 +39,7 @@ class NativeViewportController extends ChangeNotifier {
   final Map<String, Future<void>> _transformWriteTail =
       <String, Future<void>>{};
   bool _initializing = false;
+  bool _importing = false;
   Completer<void>? _initDone;
   bool _orbitInFlight = false;
   bool _zoomInFlight = false;
@@ -70,6 +72,32 @@ class NativeViewportController extends ChangeNotifier {
   Map<String, NativeSceneTransform> get sceneTransformsSnapshot =>
       Map<String, NativeSceneTransform>.unmodifiable(_sceneTransforms);
 
+  static void traceLoadStage(String stage) {
+    try {
+      final path = Platform.environment['FRESHBUILDER_RUNTIME_LOG'];
+      if (path != null && path.isNotEmpty) {
+        File(path).writeAsStringSync('${DateTime.now().toIso8601String()} Dart: $stage\n',
+          mode: FileMode.append, flush: true);
+      }
+    } catch (_) { /* diagnostics must never prevent loading */ }
+  }
+
+  Future<T> _nativeStep<T>(String stage, Future<T> operation, {int seconds = 45}) async {
+    traceLoadStage('$stage started');
+    try {
+      final value = await operation.timeout(Duration(seconds: seconds));
+      traceLoadStage('$stage completed');
+      return value;
+    } on TimeoutException {
+      _error = '$stage timed out. Restart FreshBuilder before trying another model.';
+      traceLoadStage('$stage TIMEOUT');
+      throw StateError(_error!);
+    } catch (_) {
+      traceLoadStage('$stage failed');
+      rethrow;
+    }
+  }
+
   Future<void> ensureInitialized({
     required double logicalWidth,
     required double logicalHeight,
@@ -98,7 +126,7 @@ class NativeViewportController extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final session = await NativeViewportSession.create(width: width, height: height);
+      final session = await _nativeStep('GPU initialization', NativeViewportSession.create(width: width, height: height));
       if (_disposed) { session.dispose(); return; }
       _session = session;
       _width = width;
@@ -125,7 +153,7 @@ class NativeViewportController extends ChangeNotifier {
     required double devicePixelRatio,
   }) async {
     final session = _session;
-    if (session == null) return;
+    if (session == null || _importing || _error != null) return;
 
     final largest = logicalWidth > logicalHeight ? logicalWidth : logicalHeight;
     final scale = largest * devicePixelRatio > 2048 ? 2048 / largest : devicePixelRatio;
@@ -149,7 +177,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   void orbit(double deltaX, double deltaY, {double sensitivity = 0.008}) {
-    if (_session == null || _error != null) return;
+    if (_session == null || _error != null || _importing || _initializing) return;
     _pendingOrbitX += deltaX;
     _pendingOrbitY += deltaY;
     if (!_orbitInFlight) {
@@ -193,7 +221,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   void zoom(double delta, {double sensitivity = 0.06}) {
-    if (_session == null || _error != null) return;
+    if (_session == null || _error != null || _importing || _initializing) return;
     _pendingZoom += delta;
     if (!_zoomInFlight) {
       unawaited(_flushZoom(sensitivity));
@@ -251,7 +279,11 @@ class NativeViewportController extends ChangeNotifier {
       path: path,
       metersPerUnit: metersPerUnit.isFinite && metersPerUnit > 0 ? metersPerUnit : 1,
     );
-    await _loadSceneKey(sceneKey, onProgress: onProgress);
+    if (_importing) throw StateError('Another model is being imported.');
+    _importing = true;
+    try {
+      await _loadSceneKey(sceneKey, onProgress: onProgress);
+    } finally { _importing = false; }
   }
 
   Future<void> _loadSceneKey(String sceneKey, {void Function(String)? onProgress}) async {
@@ -261,23 +293,23 @@ class NativeViewportController extends ChangeNotifier {
 
     try {
       onProgress?.call('Decoding model and uploading mesh to GPU…');
-      _sceneStatus = await session.upsertLocalScene(
+      _sceneStatus = await _nativeStep('FBX/mesh decode and GPU upload', session.upsertLocalScene(
         sceneKey: sceneKey,
         path: pending.path,
         metersPerUnit: pending.metersPerUnit,
-      );
+      ), seconds: 90);
       if (_sceneStatus?.loadedToGpu == true) {
-        _camera = await session.cameraState();
+        _camera = await _nativeStep('Camera state', session.cameraState());
         _loadedSceneKeys.add(sceneKey);
         _jointNamesByScene[sceneKey] =
-            await session.sceneJointNames(sceneKey: sceneKey);
+            await _nativeStep('Joint names', session.sceneJointNames(sceneKey: sceneKey));
         _sceneTransforms.putIfAbsent(
           sceneKey,
           () => const NativeSceneTransform(),
         );
         // First frame does not need a costly GPU depth readback for rig overlays.
         onProgress?.call('Preparing rig controls…');
-        await _refreshJointScreenPoints(sceneKey, depthAware: false);
+        await _nativeStep('Initial rig projection', _refreshJointScreenPoints(sceneKey, depthAware: false));
       } else {
         _loadedSceneKeys.remove(sceneKey);
         _jointNamesByScene.remove(sceneKey);
@@ -479,6 +511,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<void> clearScenes() async {
+    if (_error != null) throw StateError(_error!);
     _pendingScenes.clear();
     _loadedSceneKeys.clear();
     _jointNamesByScene.clear();
@@ -800,7 +833,7 @@ class NativeViewportController extends ChangeNotifier {
     }
     final request = ++_frameRequest;
     try {
-      final frame = await session.readViewportFrame();
+      final frame = await _nativeStep('GPU color readback', session.readViewportFrame());
       if (_disposed || request != _frameRequest) return;
       if (frame.width <= 0 || frame.height <= 0 ||
           frame.rgba.length != frame.width * frame.height * 4) {
