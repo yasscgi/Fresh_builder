@@ -996,13 +996,23 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   void _selectCategory(int index) {
-    if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked || _workspace.busy || _printExportActive) return;
     setState(() {
       _selectedCategory = index;
       final category = _selectedCloudCategory;
       final choices = category == null ? const <BuilderAssetChoice>[] : _sceneSelections.values.where((choice) =>
         choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug);
       _selectedAsset = choices.isEmpty ? null : choices.first;
+      if (['text','curve_text'].contains(category?.type.toLowerCase()) && (_selectedAsset == null || !_isEditableText(_selectedAsset!))) {
+        for(final asset in _visibleAssets) {
+          final variants=asset.variations.isEmpty ? <BuilderCloudVariation?>[null] : asset.variations;
+          for(final variant in variants) {
+            final candidate=BuilderAssetChoice(asset:asset,variation:variant);
+            if(_isEditableText(candidate)) { _selectedAsset=candidate; break; }
+          }
+          if(_selectedAsset!=null && _isEditableText(_selectedAsset!)) break;
+        }
+      }
       _cachedAsset = null;
       _assetError = null;
       _assetLoading = false;
@@ -1063,17 +1073,75 @@ class _BuilderPageState extends State<BuilderPage> {
     } finally {try{await dir.delete(recursive:true);}catch(_){}}
   }
 
-  Future<void> _editText(BuilderAssetChoice choice) async {
-    if(_printExportActive||_workspace.busy||_workspace.navigationLocked||_assetLoading||_cloudLoading) return;
-    final key=_nativeSceneKey(choice);
+  bool get _textInspectorActive {
+    final category = _selectedCloudCategory;
+    final choice = _selectedAsset;
+    return ['text','curve_text'].contains(category?.type.toLowerCase()) ||
+        (choice != null && _isEditableText(choice));
+  }
+
+  BuilderAssetChoice? get _inspectedText {
+    final choice = _selectedAsset;
+    return choice != null && _isEditableText(choice) ? choice : null;
+  }
+
+  Widget _textInspector() {
+    final choice = _inspectedText;
+    return ListenableBuilder(
+      listenable: _workspace,
+      builder: (context, _) {
+        Widget editor;
+        if(choice == null) {
+          editor = const Padding(padding:EdgeInsets.all(16),child:Column(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Text settings',style:TextStyle(fontSize:19,fontWeight:FontWeight.w900)),
+              SizedBox(height:10),Text('Select an editable text variation from the asset list.'),
+            ]));
+        } else {
+          try {
+            final key=_nativeSceneKey(choice);
+            final template=EditableTextTemplate(choice.metadata['curveText']);
+            final equipped=_sceneSelections[key]?.selectionKey==choice.selectionKey && _nativeViewport.hasLoadedScene(key);
+            final saved=equipped ? _nativeViewport.editableTextSettings[key] : null;
+            editor=EditableTextPanel(
+              key:ValueKey(choice.selectionKey),
+              title:choice.name,template:template,
+              initial:EditableTextStyle.fromJson(saved??{},template.defaultText),
+              equipped:equipped,
+              enabled:!_workspace.busy&&!_workspace.navigationLocked&&!_cloudLoading&&!_assetLoading&&!_printExportActive,
+              onApply:(style)=>_applyTextSettings(choice,style),
+            );
+          }catch(error){
+            editor=Padding(padding:const EdgeInsets.all(16),child:Text('Text settings unavailable: $error'));
+          }
+        }
+        return ListView(
+          padding:const EdgeInsets.fromLTRB(10,10,12,12),
+          children:[
+            editor,
+            const SizedBox(height:12),
+            BuilderPersistenceActions(
+              onSave:()=>unawaited(_saveCurrentDesign()),
+              onRestore:()=>unawaited(_restoreCurrentDesign()),
+              onValidate:()=>unawaited(_validateCurrentPrint()),
+              onExportStl:()=>unawaited(_exportCurrentStl()),
+              onExport3mf:()=>unawaited(_exportCurrent3mf()),
+              onRepairExport:()=>unawaited(_repairAndExport()),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _applyTextSettings(BuilderAssetChoice choice, EditableTextStyle style) async {
+    if(_printExportActive||_workspace.busy||_workspace.navigationLocked||_assetLoading||_cloudLoading||
+       _selectedAsset?.selectionKey!=choice.selectionKey) {
+      throw StateError('Wait until the workspace is ready.');
+    }
+    setState(()=>_assetLoading=true);
+    _workspace.setBusy(true,status:'Building printable text…');
     try {
-      final template=EditableTextTemplate(choice.metadata['curveText']);
-      final saved=_sceneSelections[key]?.selectionKey==choice.selectionKey?_nativeViewport.editableTextSettings[key]:null;
-      final initial=EditableTextStyle.fromJson(saved??{},template.defaultText);
-      final style=await showEditableTextDialog(context,title:choice.name,template:template,initial:initial);
-      if(!mounted||style==null) return;
-      setState(()=>_assetLoading=true);
-      _workspace.setBusy(true,status:'Building printable text…');
       await _loadEditableText(choice,style);
       if(!mounted)return;
       setState((){_selectedAsset=choice;_cachedAsset=null;_assetError=null;});
@@ -1081,6 +1149,7 @@ class _BuilderPageState extends State<BuilderPage> {
       _scheduleLocalAutosave();
     }catch(error){
       if(mounted){setState(()=>_assetError=error.toString());_workspace.setBusy(false,status:'Text could not be applied');}
+      rethrow;
     }finally{if(mounted)setState(()=>_assetLoading=false);}
   }
 
@@ -1113,7 +1182,11 @@ class _BuilderPageState extends State<BuilderPage> {
       await _applyPoseChoice(choice);
       return;
     }
-    if (_isEditableText(choice)) { await _editText(choice); return; }
+    if (_isEditableText(choice)) {
+      if (_workspace.busy || _printExportActive) return;
+      setState(() { _selectedAsset=choice; _assetError=null; _cachedAsset=null; });
+      return;
+    }
     final selectionKey = choice.selectionKey;
     final existingKey = _nativeSceneKey(choice);
     if (_sceneSelections[existingKey]?.selectionKey == selectionKey && _nativeViewport.hasLoadedScene(existingKey)) {
@@ -1451,6 +1524,7 @@ class _BuilderPageState extends State<BuilderPage> {
                     rigController: _nativeRig,
                     workspaceController: _workspace,
                     rigSceneKey: _baseCharacterSceneKey,
+                    hideRig: _textInspectorActive,
                     ikChains: resolveIkChains(
                       data: _cloudData,
                       jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
@@ -1536,7 +1610,7 @@ class _BuilderPageState extends State<BuilderPage> {
                     ),
                   ),
                 ),
-                if (!desktop)
+                if (!desktop && !_textInspectorActive)
                   Positioned(
                     right: 92,
                     top: 88,
@@ -1592,10 +1666,10 @@ class _BuilderPageState extends State<BuilderPage> {
             ]),
           ),
         ),
-        if (desktop)
+        if (desktop || _textInspectorActive)
           SizedBox(
-            width: 310,
-            child: _RigPanel(
+            width: desktop ? 310 : 280,
+            child: _textInspectorActive ? _textInspector() : _RigPanel(
               rigController: _nativeRig,
               onModeChanged: (mode) => unawaited(_setRigMode(mode)),
               workspace: _workspace,
@@ -1628,6 +1702,14 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Widget _mobileLayout() {
+    if (!_textInspectorActive) return _mobileViewportLayout();
+    return LayoutBuilder(builder:(context,constraints)=>Column(children:[
+      Expanded(child:_mobileViewportLayout()),
+      SizedBox(height:constraints.maxHeight*.42,child:_textInspector()),
+    ]));
+  }
+
+  Widget _mobileViewportLayout() {
     return Stack(
       children: [
         Positioned.fill(
@@ -1640,6 +1722,7 @@ class _BuilderPageState extends State<BuilderPage> {
             rigController: _nativeRig,
             workspaceController: _workspace,
             rigSceneKey: _baseCharacterSceneKey,
+                    hideRig: _textInspectorActive,
             ikChains: resolveIkChains(
               data: _cloudData,
               jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
@@ -1722,6 +1805,7 @@ class _BuilderPageState extends State<BuilderPage> {
             ),
           ),
         ),
+        if (!_textInspectorActive)
         Positioned(
           right: 90,
           top: 88,
@@ -2830,8 +2914,10 @@ class BuilderViewport extends StatelessWidget {
     this.assetCacheHit,
     this.assetLoading = false,
     this.assetError,
+    this.hideRig = false,
   });
 
+  final bool hideRig;
   final NativeViewportController nativeController;
   final NativeRigController rigController;
   final BuilderWorkspaceController workspaceController;
@@ -2855,7 +2941,7 @@ class BuilderViewport extends StatelessWidget {
       listenable: Listenable.merge([nativeController, rigController, workspaceController]),
       builder: (context, _) {
         final textureId = nativeController.textureId;
-        final rigMode = rigController.mode;
+        final rigMode = hideRig ? BridgeRigMode.none : rigController.mode;
 
         return ClipRRect(
           borderRadius: BorderRadius.circular(18),
