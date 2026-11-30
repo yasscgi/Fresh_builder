@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'cloud_auth_repository.dart';
+import 'supabase_bootstrap.dart';
 
 /// Uses the same Supabase Auth account as freshstl.com, not a second account.
 class FreshStlLoginGate extends StatefulWidget {
@@ -44,6 +48,53 @@ class _FreshStlLoginGateState extends State<FreshStlLoginGate> {
     } catch (_) {
       if (mounted) setState(() => _message = 'Unable to sign in. Check your credentials, email confirmation and internet connection.');
     } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _googleSignIn() async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = 'Complete Google sign-in in your browser.'; });
+    HttpServer? server;
+    try {
+      final callback = await HttpServer.bind(InternetAddress.loopbackIPv4, 53682);
+      server = callback;
+      final auth = FreshSupabaseBootstrap.requireClient().auth;
+      final opened = await auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'http://127.0.0.1:53682/freshbuilder/auth/callback',
+        authScreenLaunchMode: LaunchMode.externalApplication,
+      );
+      if (!opened) throw StateError('Could not open browser');
+      final request = await callback.firstWhere((r) {
+        if (r.method == 'GET' && r.uri.path == '/freshbuilder/auth/callback' &&
+            (r.uri.queryParameters.containsKey('code') ||
+             r.uri.queryParameters.containsKey('error'))) return true;
+        r.response.statusCode = HttpStatus.notFound;
+        r.response.close();
+        return false;
+      }).timeout(const Duration(minutes: 3));
+      var success = false;
+      try {
+        final code = request.uri.queryParameters['code'];
+        if (code == null || code.isEmpty) throw StateError('Google sign-in was not completed');
+        final result = await auth.exchangeCodeForSession(code);
+        success = result.session != null;
+      } finally {
+        request.response.headers.contentType = ContentType.text;
+        request.response.headers.set('Cache-Control', 'no-store');
+        request.response.headers.set('Referrer-Policy', 'no-referrer');
+        request.response.write(success
+            ? 'FreshBuilder sign-in complete. Close this tab and return to the app.'
+            : 'FreshBuilder sign-in failed. Return to the app and try again.');
+        await request.response.close();
+      }
+      if (!success) throw StateError('No session created');
+      if (mounted) setState(() => _message = null);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Google sign-in could not complete. Check your connection and the FreshSTL OAuth redirect configuration, then try again.');
+    } finally {
+      await server?.close(force: true);
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -136,8 +187,12 @@ class _FreshStlLoginGateState extends State<FreshStlLoginGate> {
                                 child: const Text('Forgot password?')),
                               TextButton(onPressed: _busy ? null : () => _openWebsite('/login'),
                                 child: const Text('Create or manage account on FreshSTL.com')),
-                              const Text('Google-only accounts: set a password using the website recovery flow before signing in here.',
-                                textAlign: TextAlign.center),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _busy ? null : _googleSignIn,
+                                icon: const Icon(Icons.language),
+                                label: const Text('Continue with Google'),
+                              ),
                             ],
                           ),
                         ),
