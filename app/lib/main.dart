@@ -229,10 +229,11 @@ class _BuilderPageState extends State<BuilderPage> {
       return;
     }
     final sceneKey = mode == 'character' ? _baseCharacterSceneKey : _nativeSceneKey(BuilderAssetChoice(asset: base));
-    final choice = BuilderAssetChoice(
-      asset: base,
-      variation: base.variations.isEmpty ? null : base.variations.first,
-    );
+    final choice = _modelChoices(base).firstOrNull;
+    if (choice == null) {
+      _workspace.setBusy(false, status: 'No model file for the configured base.');
+      return;
+    }
 
     try {
       _workspace.setBusy(true, status: 'Loading base character');
@@ -269,6 +270,78 @@ class _BuilderPageState extends State<BuilderPage> {
     }
   }
 
+
+  // One successful geometric variation per category/slot, not all alternatives.
+  Iterable<BuilderAssetChoice> _modelChoices(BuilderCloudAsset asset) sync* {
+    for (final variation in asset.variations) {
+      if (variation.modelRef?.trim().isNotEmpty == true) {
+        yield BuilderAssetChoice(asset: asset, variation: variation);
+      }
+    }
+    if (asset.modelRef?.trim().isNotEmpty == true) yield BuilderAssetChoice(asset: asset);
+  }
+
+  Future<void> _preloadDefaultAssets(BuilderCloudData data) async {
+    final cache = _assetCache;
+    if (cache == null || _nativeViewport.error != null) return;
+    final categories = [...data.categories]..sort((a,b) => a.sortOrder.compareTo(b.sortOrder));
+    final equipped = _sceneSelections.values.toList();
+    final occupied = <String>{..._sceneSelections.keys};
+    final failures = <String>[];
+    var loaded = 0;
+    var expected = 0;
+    final groups = <(BuilderCloudCategory, List<BuilderAssetChoice>)>[];
+    for (final category in categories) {
+      if (['pose','motion','rig','text','curve_text','material','svg','surface_svg','base_character'].contains(category.type.toLowerCase())) continue;
+      if (equipped.any((choice) => choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug)) continue;
+      final candidates = <BuilderAssetChoice>[];
+      for (final asset in data.assets) {
+        if (asset.categoryId != category.id && asset.categorySlug != category.slug) continue;
+        if (['rig','pose','motion','base_character','curve_text','material','text','svg'].contains(asset.role.toLowerCase()) ||
+            ['rig','pose','motion','base_character','curve_text','material','text','svg'].contains(asset.type?.toLowerCase())) continue;
+        candidates.addAll(_modelChoices(asset));
+      }
+      if (candidates.isNotEmpty) groups.add((category,candidates));
+    }
+    expected = groups.length;
+    for (final (category, candidates) in groups) {
+      if (!mounted || _nativeViewport.error != null) break;
+      if (candidates.any((choice) => occupied.contains(_nativeSceneKey(choice)))) continue;
+      var success = false;
+      for (final choice in candidates) {
+        if (!mounted || _nativeViewport.error != null) break;
+        final key = _nativeSceneKey(choice);
+        if (occupied.contains(key)) { success = true; break; }
+        try {
+          final label = 'Equipping ${category.name} · ${loaded+1}/$expected';
+          _workspace.setBusy(true, status: label);
+          final local = await cache.getOrDownload(choice, onProgress: (status) {
+            if (mounted) _workspace.setBusy(true, status: '$label · $status');
+          });
+          if (!mounted) return;
+          await _nativeViewport.upsertLocalScene(sceneKey: key, path: local.file.path,
+            metersPerUnit: _metersPerUnit(choice));
+          if (!_nativeViewport.hasLoadedScene(key)) throw StateError('Asset did not load.');
+          _sceneSelections[key] = choice;
+          occupied.add(key);
+          loaded++;
+          success = true;
+          NativeViewportController.traceLoadStage('Equipped ${category.name}: ${choice.name}');
+          break;
+        } catch (error) {
+          NativeViewportController.traceLoadStage('Skipped ${category.name}: ${choice.name} (${error.runtimeType})');
+        }
+      }
+      if (!success) failures.add(category.name);
+    }
+    if (!mounted) return;
+    if (_nativeViewport.error == null) await _nativeViewport.frameAllModels();
+    if (!mounted) return;
+    if (failures.isNotEmpty) setState(() => _assetError = 'Could not equip: ${failures.join(", ")}. Choose another variation.');
+    _workspace.setBusy(false, status: 'Equipped ${_sceneSelections.length} models' +
+        (failures.isEmpty ? '' : ' · ${failures.length} categories unavailable'));
+    _scheduleLocalAutosave();
+  }
 
   Future<void> _showMaterials() async {
     if (_cloudLoading || _assetLoading) return;
@@ -916,9 +989,12 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   void _selectCategory(int index) {
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
     setState(() {
       _selectedCategory = index;
-      _selectedAsset = null;
+      final category = _selectedCloudCategory;
+      _selectedAsset = category == null ? null : _sceneSelections.values.where((choice) =>
+        choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug).firstOrNull;
       _cachedAsset = null;
       _assetError = null;
       _assetLoading = false;
@@ -926,8 +1002,14 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
-    if (_cloudLoading || _assetLoading) return;
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
     final selectionKey = choice.selectionKey;
+    final existingKey = _nativeSceneKey(choice);
+    if (_sceneSelections[existingKey]?.selectionKey == selectionKey && _nativeViewport.hasLoadedScene(existingKey)) {
+      setState(() { _selectedAsset = choice; _assetError = null; });
+      return;
+    }
+    final previousChoice = _sceneSelections[existingKey];
     setState(() {
       _selectedAsset = choice;
       _cachedAsset = null;
@@ -995,6 +1077,8 @@ class _BuilderPageState extends State<BuilderPage> {
       setState(() {
         _assetLoading = false;
         _assetError = error.toString();
+        _selectedAsset = previousChoice;
+        _cachedAsset = null;
       });
       _workspace.setBusy(false, status: 'Asset failed');
     }
@@ -1040,7 +1124,7 @@ class _BuilderPageState extends State<BuilderPage> {
     final choice = _selectedAsset;
     if (choice == null || choice.asset.type == 'pose') return null;
     final sceneKey = _nativeSceneKey(choice);
-    if (sceneKey == _baseCharacterSceneKey) return null;
+    if (_cloudLoading || _assetLoading || _sceneSelections[sceneKey]?.selectionKey != choice.selectionKey) return null;
     if (!_nativeViewport.hasLoadedScene(sceneKey)) return null;
     return sceneKey;
   }
@@ -1170,6 +1254,7 @@ class _BuilderPageState extends State<BuilderPage> {
         return;
       }
       await _preloadBaseCharacter(data);
+      if (mounted && _sceneSelections.isNotEmpty) await _preloadDefaultAssets(data);
       if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
@@ -1308,8 +1393,15 @@ class _BuilderPageState extends State<BuilderPage> {
                   right: 10,
                   top: 8,
                   child: ListenableBuilder(
-                    listenable: _workspace,
+                    listenable: Listenable.merge([_workspace, _nativeViewport]),
                     builder: (context, _) => CurrentBuilderViewControls(
+                      yaw: _nativeViewport.camera?.yaw ?? 0,
+                      pitch: _nativeViewport.camera?.pitch ?? 0,
+                      onZoom: (steps) => _nativeViewport.zoom(-steps, sensitivity: 0.18),
+                      onFit: () => unawaited(_nativeViewport.frameAllModels()),
+                      onPan: (dx, dy) => _nativeViewport.pan(dx, dy),
+                      panActive: _workspace.panActive,
+                      onTogglePan: _workspace.togglePan,
                       onView: (preset) {
                         _workspace.setViewPreset(preset.name);
                         unawaited(_nativeViewport.setViewPreset(preset.name));
@@ -1318,14 +1410,14 @@ class _BuilderPageState extends State<BuilderPage> {
                         _nativeViewport.orbit(dx, dy);
                         _workspace.markOrbit();
                       },
-                      disabled: _workspace.navigationLocked,
+                      disabled: _workspace.navigationLocked || _workspace.busy,
                     ),
                   ),
                 ),
                 if (!desktop)
                   Positioned(
                     right: 10,
-                    top: 96,
+                    top: 270,
                     child: ListenableBuilder(
                       listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
@@ -1486,8 +1578,15 @@ class _BuilderPageState extends State<BuilderPage> {
           right: 8,
           top: 8,
           child: ListenableBuilder(
-            listenable: _workspace,
+            listenable: Listenable.merge([_workspace, _nativeViewport]),
             builder: (context, _) => CurrentBuilderViewControls(
+              yaw: _nativeViewport.camera?.yaw ?? 0,
+              pitch: _nativeViewport.camera?.pitch ?? 0,
+              onZoom: (steps) => _nativeViewport.zoom(-steps, sensitivity: 0.18),
+              onFit: () => unawaited(_nativeViewport.frameAllModels()),
+              onPan: (dx, dy) => _nativeViewport.pan(dx, dy),
+              panActive: _workspace.panActive,
+              onTogglePan: _workspace.togglePan,
               onView: (preset) {
                 _workspace.setViewPreset(preset.name);
                 unawaited(_nativeViewport.setViewPreset(preset.name));
@@ -1496,13 +1595,13 @@ class _BuilderPageState extends State<BuilderPage> {
                 _nativeViewport.orbit(dx, dy);
                 _workspace.markOrbit();
               },
-              disabled: _workspace.navigationLocked,
+              disabled: _workspace.navigationLocked || _workspace.busy,
             ),
           ),
         ),
         Positioned(
           right: 8,
-          top: 94,
+          top: 270,
           child: ListenableBuilder(
             listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
