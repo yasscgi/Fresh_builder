@@ -1186,12 +1186,10 @@ impl NativeViewportSession {
     /// used by the Flutter bridge, independently of native texture registration.
     pub fn read_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
         let inner = self.lock_inner()?;
-        runtime_trace("Color readback entered");
         // Always read the current scene and camera, not a previously cleared target.
         inner.render_frame();
         let (width, height) = inner.renderer.size();
         let rgba = inner.renderer.read_rgba8()?;
-        runtime_trace("Color readback completed");
         Ok(BridgeViewportFrame { width, height, rgba })
     }
 
