@@ -229,7 +229,8 @@ class _BuilderPageState extends State<BuilderPage> {
       return;
     }
     final sceneKey = mode == 'character' ? _baseCharacterSceneKey : _nativeSceneKey(BuilderAssetChoice(asset: base));
-    final choice = _modelChoices(base).firstOrNull;
+    final baseChoices = _modelChoices(base);
+    final choice = baseChoices.isEmpty ? null : baseChoices.first;
     if (choice == null) {
       _workspace.setBusy(false, status: 'No model file for the configured base.');
       return;
@@ -993,8 +994,9 @@ class _BuilderPageState extends State<BuilderPage> {
     setState(() {
       _selectedCategory = index;
       final category = _selectedCloudCategory;
-      _selectedAsset = category == null ? null : _sceneSelections.values.where((choice) =>
-        choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug).firstOrNull;
+      final choices = category == null ? const <BuilderAssetChoice>[] : _sceneSelections.values.where((choice) =>
+        choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug);
+      _selectedAsset = choices.isEmpty ? null : choices.first;
       _cachedAsset = null;
       _assetError = null;
       _assetLoading = false;
@@ -1030,7 +1032,9 @@ class _BuilderPageState extends State<BuilderPage> {
       setState(() {
         _assetLoading = false;
         _assetError = 'Cloud asset cache is unavailable.';
+        _selectedAsset = previousChoice;
       });
+      _workspace.setBusy(false, status: 'Cloud cache unavailable');
       return;
     }
 
@@ -1254,7 +1258,7 @@ class _BuilderPageState extends State<BuilderPage> {
         return;
       }
       await _preloadBaseCharacter(data);
-      if (mounted && _sceneSelections.isNotEmpty) await _preloadDefaultAssets(data);
+      if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadDefaultAssets(data);
       if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
@@ -1417,7 +1421,7 @@ class _BuilderPageState extends State<BuilderPage> {
                 if (!desktop)
                   Positioned(
                     right: 10,
-                    top: 270,
+                    top: 178,
                     child: ListenableBuilder(
                       listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
@@ -1601,7 +1605,7 @@ class _BuilderPageState extends State<BuilderPage> {
         ),
         Positioned(
           right: 8,
-          top: 270,
+          top: 178,
           child: ListenableBuilder(
             listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
