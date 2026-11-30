@@ -382,13 +382,15 @@ List<_CubeFace> _cubeFaces(double yaw,double pitch) {
   double depth(List<double> v) => sy*cp*v[0]+sp*v[1]+cy*cp*v[2];
   final result = <_CubeFace>[];
   void add(CurrentBuilderViewPreset preset, int axis, double sign) {
-    final normal = <double>[0,0,0]..[axis]=sign;
+    final normal = <double>[0,0,0];
+    normal[axis] = sign;
     final z = depth(normal);
     if (z <= .001) return;
     final axes = [0,1,2]..remove(axis);
     final corners = <Offset>[];
     for (final pair in const [[-1.0,-1.0],[1.0,-1.0],[1.0,1.0],[-1.0,1.0]]) {
-      final p = <double>[0,0,0]..[axis]=sign..[axes[0]]=pair[0]..[axes[1]]=pair[1];
+      final p = <double>[0,0,0];
+      p[axis] = sign; p[axes[0]] = pair[0]; p[axes[1]] = pair[1];
       corners.add(project(p));
     }
     final path = Path()..addPolygon(corners,true);
