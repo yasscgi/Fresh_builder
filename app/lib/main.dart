@@ -747,6 +747,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _setRigMode(BridgeRigMode mode) async {
+    if (_workspace.navigationLocked || _workspace.busy) return;
     await _nativeRig.setMode(mode);
     if (!mounted) return;
     _workspace.setRigVisible(_nativeRig.mode != BridgeRigMode.none);
@@ -3076,9 +3077,11 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
   }
 
   Future<void> _endDrag() async {
-    await _startFuture;
-    await _flushPendingDrag();
+    if (_activeChain == null) return;
     try {
+      await _startFuture;
+      if (_activeChain == null) return;
+      await _flushPendingDrag();
       await widget.rigController.commitGesture();
       await widget.nativeController.refreshJointScreenPoints(
         widget.sceneKey,
@@ -3095,11 +3098,13 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
   }
 
   Future<void> _cancelDrag() async {
+    if (_activeChain == null) return;
     _pendingDx = 0;
     _pendingDy = 0;
-    await _startFuture;
-    await _dragFlush;
     try {
+      await _startFuture;
+      await _dragFlush;
+      if (_activeChain == null) return;
       await widget.rigController.cancelGesture(
         viewport: widget.nativeController,
         sceneKey: widget.sceneKey,
@@ -3115,7 +3120,7 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
 
   @override
   void dispose() {
-    if (widget.workspaceController.navigationLocked) {
+    if (_activeChain != null && widget.workspaceController.navigationLocked) {
       widget.workspaceController.cancelPoseGesture();
     }
     super.dispose();
@@ -3600,12 +3605,12 @@ class _FkAxisHandle extends StatelessWidget {
                 ? axisColor
                 : colors.surface.withValues(alpha: 0.94),
             border: Border.all(
-              color: active ? Colors.white : colors.primary,
+              color: active ? Colors.white : axisColor,
               width: active ? 2 : 1.4,
             ),
             boxShadow: [
               BoxShadow(
-                color: colors.primary.withValues(alpha: active ? 0.4 : 0.18),
+                color: axisColor.withValues(alpha: active ? 0.4 : 0.18),
                 blurRadius: active ? 12 : 7,
               ),
             ],
@@ -3615,7 +3620,7 @@ class _FkAxisHandle extends StatelessWidget {
             style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w900,
-              color: active ? Colors.white : colors.primary,
+              color: active ? Colors.white : axisColor,
             ),
           ),
         ),
@@ -3628,8 +3633,631 @@ class _FkAxisHandle extends StatelessWidget {
 Color _rigLimbColor(String bone) {
   final name = bone.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'),'');
   final leg = ['leg','thigh','calf','shin','foot','ankle','toe','knee'].any(name.contains);
-  if (name.contains('left') || name.endsWith('l')) return leg ? const Color(0xff0891b2) : const Color(0xff2563eb);
-  if (name.contains('right') || name.endsWith('r')) return leg ? const Color(0xffd97706) : const Color(0xffe11d48);
+  final raw=bone.toLowerCase();
+  if (name.contains('left') || RegExp(r'[._-]l
+  if (name.contains('tail')) return const Color(0xff0d9488);
+  return const Color(0xff7c3aed);
+}
+
+Color _rigAxisColor(String axis) => switch(axis.toLowerCase()) {
+  'x' => const Color(0xffef4444), 'y' => const Color(0xff16a34a), _ => const Color(0xff2563eb),
+};
+
+class _RigJointOverlay extends StatelessWidget {
+  const _RigJointOverlay({required this.nativeController,required this.rigController,required this.sceneKey});
+  final NativeViewportController nativeController;
+  final NativeRigController rigController;
+  final String sceneKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = nativeController.sceneJointScreenPoints(sceneKey).where((p)=>p.visible).toList()
+      ..sort((a,b)=>b.depth.compareTo(a.depth));
+    if(points.isEmpty || nativeController.physicalWidth<=0 || nativeController.physicalHeight<=0) return const SizedBox.shrink();
+    final selected=rigController.selectedBone;
+    return LayoutBuilder(builder:(context,constraints) {
+      final sx=constraints.maxWidth/nativeController.physicalWidth;
+      final sy=constraints.maxHeight/nativeController.physicalHeight;
+      final byName={for(final p in points) p.bone:Offset(p.x*sx,p.y*sy)};
+      return Stack(fit:StackFit.expand,children:[
+        IgnorePointer(child:CustomPaint(painter:_SkeletonOverlayPainter(points,byName,selected))),
+        for(final point in points)
+          _RigJointHandle(key:ValueKey(point.bone),point:point,selected:point.bone==selected,
+            x:byName[point.bone]!.dx,y:byName[point.bone]!.dy,
+            accent:_rigLimbColor(point.bone),onTap:()=>unawaited(rigController.selectBone(point.bone))),
+      ]);
+    });
+  }
+}
+
+class _SkeletonOverlayPainter extends CustomPainter {
+  _SkeletonOverlayPainter(this.points,this.positions,this.selected);
+  final List<NativeJointScreenPoint> points;
+  final Map<String,Offset> positions;
+  final String? selected;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final child in points) {
+      final parent=child.parent;
+      if(parent==null || !positions.containsKey(parent)) continue;
+      final a=positions[parent]!,b=positions[child.bone]!;
+      final d=b-a;
+      if(d.distance<3) continue;
+      final u=d/d.distance;
+      final side=Offset(-u.dy,u.dx)*math.min(5.5,d.distance*.15);
+      final wide=a+d*.25;
+      final path=Path()..moveTo(a.dx,a.dy)..lineTo((wide+side).dx,(wide+side).dy)
+        ..lineTo(b.dx,b.dy)..lineTo((wide-side).dx,(wide-side).dy)..close();
+      final active=parent==selected || child.bone==selected;
+      final color=_rigLimbColor(child.bone);
+      canvas.drawPath(path,Paint()..color=color.withValues(alpha:active ? .98 : .76));
+      canvas.drawPath(path,Paint()..color=const Color(0xff172033).withValues(alpha:.78)..style=PaintingStyle.stroke..strokeWidth=active?2:1.2);
+      if(active) canvas.drawLine(a,b,Paint()..color=Colors.white.withValues(alpha:.8)..strokeWidth=1);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _SkeletonOverlayPainter oldDelegate)=>true;
+}
+
+class _RigJointHandle extends StatelessWidget {
+  const _RigJointHandle({super.key,required this.point,required this.selected,required this.x,required this.y,required this.accent,required this.onTap});
+  final NativeJointScreenPoint point;
+  final bool selected;
+  final double x,y;
+  final Color accent;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    const hit=22.0;
+    final size=selected?15.0:9.0;
+    return Positioned(left:x-hit/2,top:y-hit/2,width:hit,height:hit,
+      child:Tooltip(message:point.bone,child:MouseRegion(cursor:SystemMouseCursors.click,
+        child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:onTap,
+          child:Center(child:Container(width:size,height:size,
+            decoration:BoxDecoration(shape:BoxShape.circle,color:accent,
+              border:Border.all(color:selected?Colors.white:const Color(0xff172033),width:selected?2.5:1.3),
+              boxShadow:selected?[const BoxShadow(color:Colors.black45,blurRadius:5)]:null),
+          )),
+        ),
+      )),
+    );
+  }
+}
+
+class _ViewportPainter extends CustomPainter {
+  const _ViewportPainter({
+    required this.grid,
+    required this.accent,
+    required this.foreground,
+    required this.showRig,
+    required this.ik,
+  });
+
+  final Color grid;
+  final Color accent;
+  final Color foreground;
+  final bool showRig;
+  final bool ik;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = grid.withValues(alpha: 0.055),
+    );
+
+    final center = Offset(size.width / 2, size.height * 0.55);
+    final gridPaint = Paint()
+      ..color = grid.withValues(alpha: 0.38)
+      ..strokeWidth = 1;
+
+    final horizon = size.height * 0.72;
+    for (var i = -8; i <= 8; i++) {
+      final x = center.dx + i * math.max(26.0, size.width / 22);
+      canvas.drawLine(
+        Offset(x, horizon - 85),
+        Offset(x, size.height),
+        gridPaint,
+      );
+    }
+    for (var i = 0; i < 7; i++) {
+      final y = horizon + i * 24;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+  }
+
+  @override
+  bool shouldRepaint(covariant _ViewportPainter oldDelegate) {
+    return oldDelegate.showRig != showRig ||
+        oldDelegate.ik != ik ||
+        oldDelegate.accent != accent ||
+        oldDelegate.foreground != foreground ||
+        oldDelegate.grid != grid;
+  }
+}
+
+
+/// Solid-color editor. Material groups are supplied by the real native model.
+class _BuilderMaterialDialog extends StatefulWidget {
+  const _BuilderMaterialDialog({required this.viewport, required this.selectedScene, required this.assetNames});
+  final NativeViewportController viewport;
+  final String? selectedScene;
+  final Map<String, String> assetNames;
+  @override
+  State<_BuilderMaterialDialog> createState() => _BuilderMaterialDialogState();
+}
+
+class _BuilderMaterialDialogState extends State<_BuilderMaterialDialog> {
+  static const _palette = <int>[0xf8fafc,0x334155,0xe11d48,0xfb7185,0xfacc15,0x22c55e,
+    0x14b8a6,0x38bdf8,0x6366f1,0xa855f7,0xc4b5fd,0xf472b6];
+  List<BridgeMaterialSet> _sets = [];
+  String? _selection;
+  bool _all = false, _loading = true, _saving = false;
+  String? _error;
+  final _hex = TextEditingController();
+  int _draft = 0xffffff;
+  String _key(BridgeMaterialSet m) => '${m.sceneKey}\u0000${m.name}';
+  List<BridgeMaterialSet> get _visible => _all || widget.selectedScene == null
+      ? _sets : _sets.where((m) => m.sceneKey == widget.selectedScene).toList();
+  BridgeMaterialSet? get _current {
+    final list = _visible;
+    for (final m in list) { if (_key(m) == _selection) return m; }
+    return list.isEmpty ? null : list.first;
+  }
+  String _format(int value) => '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  void _sync() {
+    final m = _current;
+    _selection = m == null ? null : _key(m);
+    _draft = m?.color ?? 0xffffff;
+    _hex.text = _format(_draft);
+  }
+  @override
+  void initState() {
+    super.initState();
+    _all = widget.selectedScene == null;
+    _refresh();
+  }
+  @override
+  void dispose() { _hex.dispose(); super.dispose(); }
+  Future<void> _refresh() async {
+    try {
+      final values = await widget.viewport.materialSets();
+      if (!mounted) return;
+      setState(() {
+        _sets = values;
+        if (_visible.isEmpty && _sets.isNotEmpty) _all = true;
+        _loading = false; _error = null; _sync();
+      });
+    } catch (_) {
+      if (mounted) setState(() { _loading = false; _error = 'Unable to read materials from the native model.'; });
+    }
+  }
+  void _pick(int value) {
+    setState(() { _draft = value; _hex.text = _format(value); _error = null; });
+  }
+  Future<void> _apply({bool reset = false}) async {
+    final target = _current;
+    if (target == null || _saving) return;
+    final value = reset ? target.originalColor : int.tryParse(_hex.text.trim().replaceFirst('#',''), radix: 16);
+    if (!reset && (!RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(_hex.text.trim()) || value == null)) {
+      setState(() => _error = 'Enter a valid six-digit hex color.'); return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.viewport.setMaterialColor(target, value!, reset: reset);
+      await _refresh();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Unable to update the material. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final target = _current;
+    final colors = Theme.of(context).colorScheme;
+    final hsv = HSVColor.fromColor(Color(0xff000000 | _draft));
+    return AlertDialog(
+      alignment: Alignment.centerRight,
+      insetPadding: const EdgeInsets.all(16),
+      title: const Row(children: [Icon(Icons.palette_outlined), SizedBox(width: 10), Expanded(child: Text('Colors & Material'))]),
+      content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_loading) const Center(child: CircularProgressIndicator()) else ...[
+            const Text('Edit the Blender material sets on loaded models.'),
+            const SizedBox(height: 14),
+            SegmentedButton<bool>(
+              segments: [ButtonSegment(value: false, label: const Text('Selected model'), enabled: widget.selectedScene != null),
+                const ButtonSegment(value: true, label: Text('All equipped'))],
+              selected: {_all},
+              onSelectionChanged: _saving ? null : (values) => setState(() { _all = values.first; _selection = null; _sync(); }),
+            ),
+            const SizedBox(height: 12),
+            if (target == null) const Text('No material sets on loaded models. Select or load a model first.')
+            else ...[
+              Text('${_visible.length} material sets', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_key(target)),
+                initialValue: _key(target),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Material set', border: OutlineInputBorder()),
+                items: _visible.map((m) => DropdownMenuItem(value: _key(m),
+                  child: Row(children: [
+                    Container(width: 20, height: 20, decoration: BoxDecoration(color: Color(0xff000000 | m.color),
+                      borderRadius: BorderRadius.circular(4), border: Border.all(color: colors.outlineVariant))),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${widget.assetNames[m.sceneKey] ?? m.sceneKey} / ${m.name}', overflow: TextOverflow.ellipsis)),
+                  ]))).toList(),
+                onChanged: _saving ? null : (value) => setState(() { _selection = value; _sync(); }),
+              ),
+              const SizedBox(height: 14),
+              Row(children: [
+                Container(width: 52, height: 52, decoration: BoxDecoration(color: Color(0xff000000 | _draft),
+                  borderRadius: BorderRadius.circular(10), border: Border.all(color: colors.outline))),
+                const SizedBox(width: 12),
+                Expanded(child: TextField(controller: _hex, enabled: !_saving,
+                  decoration: const InputDecoration(labelText: 'Hex color', border: OutlineInputBorder()),
+                  onChanged: (text) {
+                    if (RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(text.trim())) {
+                      setState(() => _draft = int.parse(text.trim().replaceFirst('#',''), radix: 16));
+                    }
+                  },
+                  onSubmitted: (_) => _apply(),
+                )),
+              ]),
+              const SizedBox(height: 10),
+              Text('Hue ${hsv.hue.round()}°'),
+              Slider(value: hsv.hue, max: 360, onChanged: _saving ? null : (v) => _pick(hsv.withHue(v).toColor().toARGB32() & 0xffffff)),
+              Text('Saturation ${(hsv.saturation * 100).round()}%'),
+              Slider(value: hsv.saturation, onChanged: _saving ? null : (v) => _pick(hsv.withSaturation(v).toColor().toARGB32() & 0xffffff)),
+              Text('Brightness ${(hsv.value * 100).round()}%'),
+              Slider(value: hsv.value, onChanged: _saving ? null : (v) => _pick(hsv.withValue(v).toColor().toARGB32() & 0xffffff)),
+              const Text('Presets'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: _palette.map((rgb) =>
+                Tooltip(message: _format(rgb), child: InkWell(
+                  onTap: _saving ? null : () => _pick(rgb),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(width: 36, height: 36, decoration: BoxDecoration(
+                    color: Color(0xff000000 | rgb), borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _draft == rgb ? colors.primary : colors.outlineVariant, width: _draft == rgb ? 3 : 1)),
+                  ),
+                ))).toList()),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: _saving ? null : () => _apply(reset: true), child: const Text('Reset material'))),
+                const SizedBox(width: 8),
+                Expanded(child: FilledButton(onPressed: _saving ? null : () => _apply(), child: Text(_saving ? 'Applying…' : 'Apply color'))),
+              ]),
+              const SizedBox(height: 10),
+              Text('Solid viewport colors only. Textures, PBR appearance and saved-design/export colors are not supported in this version.', style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
+            child: Text(_error!, style: TextStyle(color: colors.error))),
+        ],
+      ))),
+      actions: [TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Close'))],
+    );
+  }
+}
+).hasMatch(raw)) return leg ? const Color(0xff0891b2) : const Color(0xff2563eb);
+  if (name.contains('right') || RegExp(r'[._-]r
+  if (name.contains('tail')) return const Color(0xff0d9488);
+  return const Color(0xff7c3aed);
+}
+
+Color _rigAxisColor(String axis) => switch(axis.toLowerCase()) {
+  'x' => const Color(0xffef4444), 'y' => const Color(0xff16a34a), _ => const Color(0xff2563eb),
+};
+
+class _RigJointOverlay extends StatelessWidget {
+  const _RigJointOverlay({required this.nativeController,required this.rigController,required this.sceneKey});
+  final NativeViewportController nativeController;
+  final NativeRigController rigController;
+  final String sceneKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = nativeController.sceneJointScreenPoints(sceneKey).where((p)=>p.visible).toList()
+      ..sort((a,b)=>b.depth.compareTo(a.depth));
+    if(points.isEmpty || nativeController.physicalWidth<=0 || nativeController.physicalHeight<=0) return const SizedBox.shrink();
+    final selected=rigController.selectedBone;
+    return LayoutBuilder(builder:(context,constraints) {
+      final sx=constraints.maxWidth/nativeController.physicalWidth;
+      final sy=constraints.maxHeight/nativeController.physicalHeight;
+      final byName={for(final p in points) p.bone:Offset(p.x*sx,p.y*sy)};
+      return Stack(fit:StackFit.expand,children:[
+        IgnorePointer(child:CustomPaint(painter:_SkeletonOverlayPainter(points,byName,selected))),
+        for(final point in points)
+          _RigJointHandle(key:ValueKey(point.bone),point:point,selected:point.bone==selected,
+            x:byName[point.bone]!.dx,y:byName[point.bone]!.dy,
+            accent:_rigLimbColor(point.bone),onTap:()=>unawaited(rigController.selectBone(point.bone))),
+      ]);
+    });
+  }
+}
+
+class _SkeletonOverlayPainter extends CustomPainter {
+  _SkeletonOverlayPainter(this.points,this.positions,this.selected);
+  final List<NativeJointScreenPoint> points;
+  final Map<String,Offset> positions;
+  final String? selected;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final child in points) {
+      final parent=child.parent;
+      if(parent==null || !positions.containsKey(parent)) continue;
+      final a=positions[parent]!,b=positions[child.bone]!;
+      final d=b-a;
+      if(d.distance<3) continue;
+      final u=d/d.distance;
+      final side=Offset(-u.dy,u.dx)*math.min(5.5,d.distance*.15);
+      final wide=a+d*.25;
+      final path=Path()..moveTo(a.dx,a.dy)..lineTo((wide+side).dx,(wide+side).dy)
+        ..lineTo(b.dx,b.dy)..lineTo((wide-side).dx,(wide-side).dy)..close();
+      final active=parent==selected || child.bone==selected;
+      final color=_rigLimbColor(child.bone);
+      canvas.drawPath(path,Paint()..color=color.withValues(alpha:active ? .98 : .76));
+      canvas.drawPath(path,Paint()..color=const Color(0xff172033).withValues(alpha:.78)..style=PaintingStyle.stroke..strokeWidth=active?2:1.2);
+      if(active) canvas.drawLine(a,b,Paint()..color=Colors.white.withValues(alpha:.8)..strokeWidth=1);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _SkeletonOverlayPainter oldDelegate)=>true;
+}
+
+class _RigJointHandle extends StatelessWidget {
+  const _RigJointHandle({super.key,required this.point,required this.selected,required this.x,required this.y,required this.accent,required this.onTap});
+  final NativeJointScreenPoint point;
+  final bool selected;
+  final double x,y;
+  final Color accent;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    const hit=22.0;
+    final size=selected?15.0:9.0;
+    return Positioned(left:x-hit/2,top:y-hit/2,width:hit,height:hit,
+      child:Tooltip(message:point.bone,child:MouseRegion(cursor:SystemMouseCursors.click,
+        child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:onTap,
+          child:Center(child:Container(width:size,height:size,
+            decoration:BoxDecoration(shape:BoxShape.circle,color:accent,
+              border:Border.all(color:selected?Colors.white:const Color(0xff172033),width:selected?2.5:1.3),
+              boxShadow:selected?[const BoxShadow(color:Colors.black45,blurRadius:5)]:null),
+          )),
+        ),
+      )),
+    );
+  }
+}
+
+class _ViewportPainter extends CustomPainter {
+  const _ViewportPainter({
+    required this.grid,
+    required this.accent,
+    required this.foreground,
+    required this.showRig,
+    required this.ik,
+  });
+
+  final Color grid;
+  final Color accent;
+  final Color foreground;
+  final bool showRig;
+  final bool ik;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = grid.withValues(alpha: 0.055),
+    );
+
+    final center = Offset(size.width / 2, size.height * 0.55);
+    final gridPaint = Paint()
+      ..color = grid.withValues(alpha: 0.38)
+      ..strokeWidth = 1;
+
+    final horizon = size.height * 0.72;
+    for (var i = -8; i <= 8; i++) {
+      final x = center.dx + i * math.max(26.0, size.width / 22);
+      canvas.drawLine(
+        Offset(x, horizon - 85),
+        Offset(x, size.height),
+        gridPaint,
+      );
+    }
+    for (var i = 0; i < 7; i++) {
+      final y = horizon + i * 24;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+  }
+
+  @override
+  bool shouldRepaint(covariant _ViewportPainter oldDelegate) {
+    return oldDelegate.showRig != showRig ||
+        oldDelegate.ik != ik ||
+        oldDelegate.accent != accent ||
+        oldDelegate.foreground != foreground ||
+        oldDelegate.grid != grid;
+  }
+}
+
+
+/// Solid-color editor. Material groups are supplied by the real native model.
+class _BuilderMaterialDialog extends StatefulWidget {
+  const _BuilderMaterialDialog({required this.viewport, required this.selectedScene, required this.assetNames});
+  final NativeViewportController viewport;
+  final String? selectedScene;
+  final Map<String, String> assetNames;
+  @override
+  State<_BuilderMaterialDialog> createState() => _BuilderMaterialDialogState();
+}
+
+class _BuilderMaterialDialogState extends State<_BuilderMaterialDialog> {
+  static const _palette = <int>[0xf8fafc,0x334155,0xe11d48,0xfb7185,0xfacc15,0x22c55e,
+    0x14b8a6,0x38bdf8,0x6366f1,0xa855f7,0xc4b5fd,0xf472b6];
+  List<BridgeMaterialSet> _sets = [];
+  String? _selection;
+  bool _all = false, _loading = true, _saving = false;
+  String? _error;
+  final _hex = TextEditingController();
+  int _draft = 0xffffff;
+  String _key(BridgeMaterialSet m) => '${m.sceneKey}\u0000${m.name}';
+  List<BridgeMaterialSet> get _visible => _all || widget.selectedScene == null
+      ? _sets : _sets.where((m) => m.sceneKey == widget.selectedScene).toList();
+  BridgeMaterialSet? get _current {
+    final list = _visible;
+    for (final m in list) { if (_key(m) == _selection) return m; }
+    return list.isEmpty ? null : list.first;
+  }
+  String _format(int value) => '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  void _sync() {
+    final m = _current;
+    _selection = m == null ? null : _key(m);
+    _draft = m?.color ?? 0xffffff;
+    _hex.text = _format(_draft);
+  }
+  @override
+  void initState() {
+    super.initState();
+    _all = widget.selectedScene == null;
+    _refresh();
+  }
+  @override
+  void dispose() { _hex.dispose(); super.dispose(); }
+  Future<void> _refresh() async {
+    try {
+      final values = await widget.viewport.materialSets();
+      if (!mounted) return;
+      setState(() {
+        _sets = values;
+        if (_visible.isEmpty && _sets.isNotEmpty) _all = true;
+        _loading = false; _error = null; _sync();
+      });
+    } catch (_) {
+      if (mounted) setState(() { _loading = false; _error = 'Unable to read materials from the native model.'; });
+    }
+  }
+  void _pick(int value) {
+    setState(() { _draft = value; _hex.text = _format(value); _error = null; });
+  }
+  Future<void> _apply({bool reset = false}) async {
+    final target = _current;
+    if (target == null || _saving) return;
+    final value = reset ? target.originalColor : int.tryParse(_hex.text.trim().replaceFirst('#',''), radix: 16);
+    if (!reset && (!RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(_hex.text.trim()) || value == null)) {
+      setState(() => _error = 'Enter a valid six-digit hex color.'); return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.viewport.setMaterialColor(target, value!, reset: reset);
+      await _refresh();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Unable to update the material. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final target = _current;
+    final colors = Theme.of(context).colorScheme;
+    final hsv = HSVColor.fromColor(Color(0xff000000 | _draft));
+    return AlertDialog(
+      alignment: Alignment.centerRight,
+      insetPadding: const EdgeInsets.all(16),
+      title: const Row(children: [Icon(Icons.palette_outlined), SizedBox(width: 10), Expanded(child: Text('Colors & Material'))]),
+      content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_loading) const Center(child: CircularProgressIndicator()) else ...[
+            const Text('Edit the Blender material sets on loaded models.'),
+            const SizedBox(height: 14),
+            SegmentedButton<bool>(
+              segments: [ButtonSegment(value: false, label: const Text('Selected model'), enabled: widget.selectedScene != null),
+                const ButtonSegment(value: true, label: Text('All equipped'))],
+              selected: {_all},
+              onSelectionChanged: _saving ? null : (values) => setState(() { _all = values.first; _selection = null; _sync(); }),
+            ),
+            const SizedBox(height: 12),
+            if (target == null) const Text('No material sets on loaded models. Select or load a model first.')
+            else ...[
+              Text('${_visible.length} material sets', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_key(target)),
+                initialValue: _key(target),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Material set', border: OutlineInputBorder()),
+                items: _visible.map((m) => DropdownMenuItem(value: _key(m),
+                  child: Row(children: [
+                    Container(width: 20, height: 20, decoration: BoxDecoration(color: Color(0xff000000 | m.color),
+                      borderRadius: BorderRadius.circular(4), border: Border.all(color: colors.outlineVariant))),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${widget.assetNames[m.sceneKey] ?? m.sceneKey} / ${m.name}', overflow: TextOverflow.ellipsis)),
+                  ]))).toList(),
+                onChanged: _saving ? null : (value) => setState(() { _selection = value; _sync(); }),
+              ),
+              const SizedBox(height: 14),
+              Row(children: [
+                Container(width: 52, height: 52, decoration: BoxDecoration(color: Color(0xff000000 | _draft),
+                  borderRadius: BorderRadius.circular(10), border: Border.all(color: colors.outline))),
+                const SizedBox(width: 12),
+                Expanded(child: TextField(controller: _hex, enabled: !_saving,
+                  decoration: const InputDecoration(labelText: 'Hex color', border: OutlineInputBorder()),
+                  onChanged: (text) {
+                    if (RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(text.trim())) {
+                      setState(() => _draft = int.parse(text.trim().replaceFirst('#',''), radix: 16));
+                    }
+                  },
+                  onSubmitted: (_) => _apply(),
+                )),
+              ]),
+              const SizedBox(height: 10),
+              Text('Hue ${hsv.hue.round()}°'),
+              Slider(value: hsv.hue, max: 360, onChanged: _saving ? null : (v) => _pick(hsv.withHue(v).toColor().toARGB32() & 0xffffff)),
+              Text('Saturation ${(hsv.saturation * 100).round()}%'),
+              Slider(value: hsv.saturation, onChanged: _saving ? null : (v) => _pick(hsv.withSaturation(v).toColor().toARGB32() & 0xffffff)),
+              Text('Brightness ${(hsv.value * 100).round()}%'),
+              Slider(value: hsv.value, onChanged: _saving ? null : (v) => _pick(hsv.withValue(v).toColor().toARGB32() & 0xffffff)),
+              const Text('Presets'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: _palette.map((rgb) =>
+                Tooltip(message: _format(rgb), child: InkWell(
+                  onTap: _saving ? null : () => _pick(rgb),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(width: 36, height: 36, decoration: BoxDecoration(
+                    color: Color(0xff000000 | rgb), borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _draft == rgb ? colors.primary : colors.outlineVariant, width: _draft == rgb ? 3 : 1)),
+                  ),
+                ))).toList()),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: _saving ? null : () => _apply(reset: true), child: const Text('Reset material'))),
+                const SizedBox(width: 8),
+                Expanded(child: FilledButton(onPressed: _saving ? null : () => _apply(), child: Text(_saving ? 'Applying…' : 'Apply color'))),
+              ]),
+              const SizedBox(height: 10),
+              Text('Solid viewport colors only. Textures, PBR appearance and saved-design/export colors are not supported in this version.', style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
+            child: Text(_error!, style: TextStyle(color: colors.error))),
+        ],
+      ))),
+      actions: [TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Close'))],
+    );
+  }
+}
+).hasMatch(raw)) return leg ? const Color(0xffd97706) : const Color(0xffe11d48);
   if (name.contains('tail')) return const Color(0xff0d9488);
   return const Color(0xff7c3aed);
 }
