@@ -27,7 +27,7 @@ final class BuilderCloudConfig {
   factory BuilderCloudConfig.fromRow(JsonMap row) {
     final rawMode = (row['builder_mode'] ?? 'character').toString();
     final mode =
-        rawMode == 'articulated' || rawMode == 'surface_svg'
+        rawMode == 'static' || rawMode == 'articulated' || rawMode == 'surface_svg'
             ? rawMode
             : 'character';
 
@@ -154,11 +154,11 @@ final class BuilderCloudAsset {
       type: row['type']?.toString(),
       categoryId: row['category_id']?.toString(),
       categorySlug: row['category_slug']?.toString(),
-      modelRef: (row['model_url'] ?? row['url'])?.toString(),
-      thumbnailRef: row['thumbnail_url']?.toString(),
+      modelRef: (row['model_url'] ?? row['url'] ?? metadata['modelUrl'] ?? metadata['fileUrl'])?.toString(),
+      thumbnailRef: (row['thumbnail_url'] ?? metadata['thumbnailUrl'] ?? metadata['previewImageUrl'])?.toString(),
       role: role,
       metadata: metadata,
-      variations: jsonMapList(row['variations'])
+      variations: jsonMapList(row['variations'] is List ? row['variations'] : metadata['variations'])
           .map(BuilderCloudVariation.fromJson)
           .toList(growable: false),
       updatedAt: row['updated_at']?.toString(),
@@ -182,7 +182,7 @@ final class BuilderAssetChoice {
       variationId == null ? asset.id : '${asset.id}|$variationId';
 
   JsonMap get metadata =>
-      variation?.metadata.isNotEmpty == true ? variation!.metadata : asset.metadata;
+      <String, dynamic>{...asset.metadata, ...?variation?.metadata};
 }
 
 final class BuilderCloudData {
