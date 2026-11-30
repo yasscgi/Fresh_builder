@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 
 import 'builder_workspace.dart';
 import 'native_viewport_controller.dart';
@@ -30,12 +31,12 @@ class AssetViewportGizmo extends StatefulWidget {
 }
 
 class AssetViewportGizmoState extends State<AssetViewportGizmo> {
-  NativeScreenPoint? _point;
   NativeSceneTransform? _base;
   _TransformHandle? _dragHandle;
   BuilderTool? _dragTool;
   double _dragPixels = 0, _metersPerPixel = 0;
-  bool _scheduled = false, _projecting = false, _dirty = false;
+  bool _scheduled = false;
+  int? _pointer;
 
   @override
   void initState() {
@@ -57,9 +58,9 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
       widget.workspace.addListener(_scheduleProjection);
     }
     if (oldWidget.sceneKey != widget.sceneKey) {
-      _point = null;
       _base = null;
       _dragHandle = null;
+      _pointer = null;
     }
     _scheduleProjection();
   }
@@ -72,36 +73,13 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
   }
 
   void _scheduleProjection() {
-    if (!mounted) return;
-    _dirty = true;
-    if (_scheduled || _projecting) return;
+    if (!mounted || _scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (mounted) unawaited(_refreshProjection());
+      if (mounted) setState(() {});
     });
     WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  Future<void> _refreshProjection() async {
-    if (_projecting || !mounted) return;
-    _projecting = true;
-    _dirty = false;
-    try {
-      final key = widget.sceneKey;
-      if (key == null || widget.workspace.tool == BuilderTool.select ||
-          widget.workspace.panActive || widget.workspace.busy) {
-        if (mounted && _point != null && _base == null) setState(() => _point = null);
-        return;
-      }
-      final t = widget.viewport.sceneTransform(key);
-      final point = await widget.viewport.projectWorldPoint(x:t.tx,y:t.ty,z:t.tz);
-      if (!mounted || key != widget.sceneKey) return;
-      setState(() => _point = point);
-    } finally {
-      _projecting = false;
-      if (_dirty && mounted) _scheduleProjection();
-    }
   }
 
   void _start(_TransformHandle handle, Size size) {
@@ -125,10 +103,10 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
     widget.onGestureStart();
   }
 
-  void _update(DragUpdateDetails details) {
+  void _update(Offset delta) {
     final base = _base, handle = _dragHandle;
     if (base == null || handle == null || widget.sceneKey == null) return;
-    _dragPixels += details.delta.dx*handle.direction.dx + details.delta.dy*handle.direction.dy;
+    _dragPixels += delta.dx*handle.direction.dx + delta.dy*handle.direction.dy;
     final axis = handle.axis;
     switch (_dragTool) {
       case BuilderTool.move:
@@ -151,20 +129,26 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
         break;
       default: break;
     }
+    // Repaint the handle immediately from the requested transform, not the
+    // last completed GPU readback.
+    if (mounted) setState(() {});
   }
 
   void _finish({bool cancel = false}) {
     if (_base == null) return;
-    _base = null; _dragHandle = null; _dragTool = null;
+    _base = null; _dragHandle = null; _dragTool = null; _pointer = null;
     if (cancel) { widget.onGestureCancel(); } else { widget.onGestureEnd(); }
     _scheduleProjection();
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = _point, camera = widget.viewport.camera;
+    final camera = widget.viewport.camera;
     final tool = widget.workspace.tool;
-    if (widget.sceneKey == null || p == null || !p.visible || camera == null ||
+    final key = widget.sceneKey;
+    final transform = key == null ? null : widget.viewport.sceneTransform(key);
+    final p = transform == null ? null : widget.viewport.projectWorldPointLocal(x:transform.tx,y:transform.ty,z:transform.tz);
+    if (key == null || p == null || (!p.visible && _pointer == null) || camera == null || widget.workspace.busy ||
         tool == BuilderTool.select || widget.workspace.panActive ||
         widget.viewport.physicalWidth <= 0 || widget.viewport.physicalHeight <= 0) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, constraints) {
@@ -175,15 +159,32 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
       return Stack(fit: StackFit.expand,children:[
         IgnorePointer(child: CustomPaint(painter:_TransformGizmoPainter(origin,handles,tool,camera.yaw,camera.pitch))),
         for (final h in handles)
-          Positioned(left:origin.dx+h.tip.dx-13,top:origin.dy+h.tip.dy-13,width:26,height:26,
+          Positioned(key: ValueKey('gizmo-${tool.name}-${h.axis}'),
+            left:origin.dx+h.tip.dx-20,top:origin.dy+h.tip.dy-20,width:40,height:40,
             child: Tooltip(message: tool == BuilderTool.scale ? 'Uniform scale' :
                 '${tool == BuilderTool.move ? "Move" : "Rotate"} ${["X","Y","Z"][h.axis]}',
-              child: MouseRegion(cursor:SystemMouseCursors.grab,child:GestureDetector(
-                behavior:HitTestBehavior.opaque,
-                onPanStart:(_) => _start(h,size),onPanUpdate:_update,
-                onPanEnd:(_) => _finish(),onPanCancel:() => _finish(cancel:true),
-                child: const SizedBox.expand(),
-              )))),
+              child: MouseRegion(cursor: _pointer != null ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (event) {
+                    if (_pointer != null || (event.buttons & kPrimaryButton) == 0) return;
+                    _start(h,size);
+                    if (_base != null) {
+                      _pointer = event.pointer;
+                      setState(() {});
+                    }
+                  },
+                  onPointerMove: (event) {
+                    if (event.pointer == _pointer) _update(event.delta);
+                  },
+                  onPointerUp: (event) {
+                    if (event.pointer == _pointer) _finish();
+                  },
+                  onPointerCancel: (event) {
+                    if (event.pointer == _pointer) _finish(cancel:true);
+                  },
+                  child: const SizedBox.expand(),
+                )))),
       ]);
     });
   }
