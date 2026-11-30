@@ -160,16 +160,46 @@ class _BuilderPageState extends State<BuilderPage> {
     final cache = _assetCache;
     if (cache == null) return;
 
+    final config = data.config;
+    final mode = config?.mode ?? 'character';
+    final rootId = config?.config[mode == 'character'
+        ? 'baseCharacterAssetId'
+        : mode == 'surface_svg' ? 'surfaceBaseAssetId' : 'articulatedRootAssetId'];
     BuilderCloudAsset? base;
     for (final asset in data.assets) {
-      final role = asset.role.trim().toLowerCase();
-      if (role == 'base_character' || asset.type == 'base_character') {
-        base = asset;
-        break;
+      if (asset.id == rootId) { base = asset; break; }
+    }
+    if (base == null && mode == 'character') {
+      for (final asset in data.assets) {
+        if (asset.role == 'base_character' || asset.type == 'base_character') {
+          base = asset; break;
+        }
       }
     }
-    if (base == null) return;
-
+    if (base == null && mode == 'static') {
+      final candidates = data.assets.where((asset) =>
+        asset.role == 'regular' &&
+        !['pose', 'motion', 'rig', 'curve_text'].contains(asset.type) &&
+        asset.metadata['deformationMode'] != 'skinned' &&
+        !data.categories.any((cat) =>
+          (cat.id == asset.categoryId || cat.slug == asset.categorySlug) &&
+          ['pose', 'text', 'material', 'svg'].contains(cat.type)) &&
+        (asset.modelRef != null || asset.variations.any((v) => v.modelRef != null))
+      ).toList();
+      final named = candidates.where((asset) =>
+        ['base','root','body','static','base-model','static-base','root-body','root-model'].contains(asset.categorySlug?.toLowerCase()) ||
+        ['base','body','root','root body','base model','static base'].contains(asset.name.toLowerCase()) ||
+        asset.metadata['slot'] == 'root' ||
+        data.categories.any((cat) => (cat.id == asset.categoryId || cat.slug == asset.categorySlug) && cat.slot == 'root')
+      ).toList();
+      if (named.length == 1) { base = named.single; }
+      else if (named.isEmpty && candidates.length == 1) { base = candidates.single; }
+    }
+    if (base == null) {
+      _workspace.setBusy(false, status: 'No configured base model. Select an asset to begin.');
+      return;
+    }
+    final sceneKey = mode == 'character' ? _baseCharacterSceneKey : _nativeSceneKey(BuilderAssetChoice(asset: base));
     final choice = BuilderAssetChoice(
       asset: base,
       variation: base.variations.isEmpty ? null : base.variations.first,
@@ -179,11 +209,11 @@ class _BuilderPageState extends State<BuilderPage> {
       _workspace.setBusy(true, status: 'Loading base character');
       final local = await cache.getOrDownload(choice);
       await _nativeViewport.upsertLocalScene(
-        sceneKey: _baseCharacterSceneKey,
+        sceneKey: sceneKey,
         path: local.file.path,
         metersPerUnit: _metersPerUnit(choice),
       );
-      _sceneSelections[_baseCharacterSceneKey] = choice;
+      _sceneSelections[sceneKey] = choice;
       _scheduleLocalAutosave();
       if (!mounted) return;
       final nativeScene = _nativeViewport.sceneStatus;
@@ -237,6 +267,10 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _exportCurrentStl() async {
+    if (_selectedProduct?.creditsEnabled == true) {
+      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
+      return;
+    }
     final productName = _selectedProduct?.name ?? 'fresh-builder';
     _workspace.setBusy(true, status: 'Baking current pose to STL…');
     try {
@@ -415,6 +449,10 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _repairAndExport() async {
+    if (_selectedProduct?.creditsEnabled == true) {
+      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
+      return;
+    }
     final productName = _selectedProduct?.name ?? 'fresh-builder';
     _workspace.setBusy(true, status: 'Previewing safe print repair…');
     try {
@@ -536,6 +574,10 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _exportCurrent3mf() async {
+    if (_selectedProduct?.creditsEnabled == true) {
+      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
+      return;
+    }
     final productName = _selectedProduct?.name ?? 'fresh-builder';
     _workspace.setBusy(true, status: 'Baking current pose to 3MF…');
     try {
@@ -833,6 +875,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
+    if (_cloudLoading || _assetLoading) return;
     final selectionKey = choice.selectionKey;
     setState(() {
       _selectedAsset = choice;
@@ -842,7 +885,9 @@ class _BuilderPageState extends State<BuilderPage> {
     });
     _workspace.setBusy(choice.asset.type != 'pose', status: 'Preparing ${choice.name}');
 
-    if (choice.asset.type == 'pose') {
+    if (choice.asset.type == 'pose' || choice.asset.type == 'curve_text') {
+      setState(() { _assetLoading = false; _assetError = 'This asset editor is available on FreshSTL.com; desktop support is pending.'; });
+      _workspace.setBusy(false, status: 'Use the web Builder for this asset type');
       return;
     }
 
@@ -1034,6 +1079,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _openProduct(BuilderProductSummary product) async {
+    if (_cloudLoading || _assetLoading) return;
     _autosave.cancel();
     await _nativeRig.reset();
     _workspace.cancelPoseGesture();
@@ -1043,6 +1089,7 @@ class _BuilderPageState extends State<BuilderPage> {
     setState(() {
       _selectedProduct = product;
       _cloudLoading = true;
+      _cloudData = null;
       _cloudError = null;
       _selectedCategory = 0;
       _selectedAsset = null;
@@ -1054,11 +1101,13 @@ class _BuilderPageState extends State<BuilderPage> {
     try {
       final data = await BuilderCloudRepository().loadBuilderData(product.id);
       if (!mounted || _selectedProduct?.id != product.id) return;
-      setState(() {
-        _cloudData = data;
-        _cloudLoading = false;
-      });
-      unawaited(_preloadBaseCharacter(data));
+      setState(() { _cloudData = data; });
+      if (data.assets.isEmpty) {
+        setState(() { _cloudLoading = false; _cloudError = 'This published product has no uploaded Builder assets yet.'; });
+        return;
+      }
+      await _preloadBaseCharacter(data);
+      if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
       setState(() {
@@ -1089,7 +1138,13 @@ class _BuilderPageState extends State<BuilderPage> {
                   onRedo: () => unawaited(_redoRig()),
                 ),
                 Expanded(
-                  child: compact
+                  child: widget.cloudReady && _selectedProduct == null
+                      ? Center(child: FilledButton.icon(
+                          onPressed: () => showBuilderLibrary(context, null, _openProduct),
+                          icon: const Icon(Icons.grid_view_rounded),
+                          label: const Text('Browse FreshSTL Builder products'),
+                        ))
+                      : compact
                       ? _mobileLayout()
                       : _wideLayout(desktop: desktop),
                 ),
