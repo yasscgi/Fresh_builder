@@ -18,10 +18,15 @@ void main(){
     await tester.enterText(find.byKey(const ValueKey('text-name-input')),'AA');
     await tester.pump();
     expect(applied,isEmpty);
-    await tester.ensureVisible(find.byKey(const ValueKey('apply-text')));
-    await tester.tap(find.byKey(const ValueKey('apply-text')));
-    await tester.pump();
-    expect(applied.single.value,'AA');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final apply=find.byKey(const ValueKey('apply-text'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    expect(apply.hitTestable(),findsOneWidget);
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(applied.map((style)=>style.value),['AA']);
     expect(tester.takeException(),isNull);
   });
   testWidgets('disabled sidebar cannot submit edits', (tester) async {
@@ -32,5 +37,21 @@ void main(){
     expect(field.enabled,isFalse);
     final button=tester.widget<FilledButton>(find.byKey(const ValueKey('apply-text')));
     expect(button.onPressed,isNull);
+    expect(tester.takeException(),isNull);
   });
+  testWidgets('narrow sidebar fits and both secondary actions remain reachable', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Align(alignment:Alignment.topRight,
+      child:SizedBox(width:250,child:SingleChildScrollView(child:EditableTextPanel(
+        title:'Text 1',template:EditableTextTemplate(sample()),
+        initial:const EditableTextStyle(value:'A'),onApply:(_)async{})))))));
+    await tester.pumpAndSettle();
+    final reset=find.text('Reset');
+    final discard=find.text('Discard edits');
+    await tester.ensureVisible(discard);
+    await tester.pumpAndSettle();
+    expect(reset,findsOneWidget);
+    expect(discard.hitTestable(),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
 }
