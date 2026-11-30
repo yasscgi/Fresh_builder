@@ -227,6 +227,7 @@ class NativeViewportController extends ChangeNotifier {
     required String sceneKey,
     required String path,
     required double metersPerUnit,
+    void Function(String)? onProgress,
   }) async {
     if (sceneKey.isEmpty || path.isEmpty) return;
 
@@ -241,7 +242,7 @@ class NativeViewportController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    await _loadSceneKey(sceneKey);
+    await _loadSceneKey(sceneKey, onProgress: onProgress);
   }
 
   Future<void> _loadPendingScenes() async {
@@ -252,12 +253,13 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadSceneKey(String sceneKey) async {
+  Future<void> _loadSceneKey(String sceneKey, {void Function(String)? onProgress}) async {
     final session = _session;
     final pending = _pendingScenes[sceneKey];
     if (session == null || pending == null) return;
 
     try {
+      onProgress?.call('Decoding model and uploading mesh to GPU…');
       _sceneStatus = await session.upsertLocalScene(
         sceneKey: sceneKey,
         path: pending.path,
@@ -272,7 +274,9 @@ class NativeViewportController extends ChangeNotifier {
           sceneKey,
           () => const NativeSceneTransform(),
         );
-        await _refreshJointScreenPoints(sceneKey);
+        // First frame does not need a costly GPU depth readback for rig overlays.
+        onProgress?.call('Preparing rig controls…');
+        await _refreshJointScreenPoints(sceneKey, depthAware: false);
       } else {
         _loadedSceneKeys.remove(sceneKey);
         _jointNamesByScene.remove(sceneKey);
@@ -287,6 +291,7 @@ class NativeViewportController extends ChangeNotifier {
         throw StateError('Model could not be uploaded: ${_sceneStatus?.format ?? "unknown"} (${_sceneStatus?.readiness ?? "unknown"})');
       }
       _sceneError = null;
+      onProgress?.call('Rendering first 3D frame…');
       await _markTextureFrame();
       notifyListeners();
     } catch (error) {
