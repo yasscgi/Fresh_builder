@@ -183,15 +183,15 @@ class BuilderToolRail extends StatelessWidget {
                 Icon(
                   icon,
                   size: compact ? 16 : 18,
-                  color: active ? Colors.white : colors.onSurfaceVariant,
+                  color: active ? colors.onPrimary : colors.onSurfaceVariant,
                 ),
                 const SizedBox(height: 2),
                 Text(
                   tooltip,
                   style: TextStyle(
-                    fontSize: compact ? 7 : 8,
+                    fontSize: compact ? 10 : 11,
                     fontWeight: FontWeight.w800,
-                    color: active ? Colors.white : colors.onSurfaceVariant,
+                    color: active ? colors.onPrimary : colors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -225,7 +225,9 @@ class BuilderViewportStatus extends StatelessWidget {
       listenable: Listenable.merge([controller, nativeController]),
       builder: (context, _) {
         final nativeScene = nativeController.sceneStatus;
-        final text = assetLoading
+        final text = controller.busy
+            ? (controller.status ?? 'Working…')
+            : assetLoading
             ? 'Loading asset…'
             : nativeController.error != null
                 ? 'Native viewport error'
@@ -255,7 +257,7 @@ class BuilderViewportStatus extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (assetLoading)
+              if (assetLoading || controller.busy)
                 const Padding(
                   padding: EdgeInsets.only(right: 7),
                   child: SizedBox(
@@ -275,14 +277,19 @@ class BuilderViewportStatus extends StatelessWidget {
                               : nativeController.sceneStatus?.loadedToGpu == true
                               ? Icons.memory_rounded
                               : Icons.view_in_ar_rounded,
-                  size: 15,
+                  size: 16,
+                  color: nativeController.error != null || nativeController.sceneError != null
+                    ? Theme.of(context).colorScheme.error
+                    : nativeScene?.loadedToGpu == true
+                      ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF6EE7A8) : const Color(0xFF167447))
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   text,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
