@@ -96,6 +96,8 @@ pub struct BridgeViewportSize {
 #[derive(Clone, Debug)]
 pub struct BridgeJointScreenPoint {
     pub bone: String,
+    pub parent: Option<String>,
+    pub world: BridgeVec3,
     pub x: f32,
     pub y: f32,
     pub depth: f32,
@@ -706,10 +708,12 @@ impl NativeViewportSession {
             None
         };
 
+        let globals = scene.skeleton_pose.global_matrices()?;
         let mut points = Vec::with_capacity(scene.joint_names().len());
         for (index, bone) in scene.joint_names().iter().enumerate() {
             if bone.starts_with("__freshstl_bind_") { continue; }
-            let world = scene.joint_world_position(index)?;
+            let world = builder_render::transform_point(globals[index], [0.0; 3]);
+            let parent = scene.skeleton_pose.parent_index(index).and_then(|p| scene.joint_names().get(p)).cloned();
             let clip = project_clip(view_projection, world);
             let w = clip[3];
             let finite = clip.iter().all(|value| value.is_finite());
@@ -718,6 +722,8 @@ impl NativeViewportSession {
             if !in_front {
                 points.push(BridgeJointScreenPoint {
                     bone: bone.clone(),
+                    parent: parent.clone(),
+                    world: BridgeVec3 { x: world[0], y: world[1], z: world[2] },
                     x: 0.0,
                     y: 0.0,
                     depth: 1.0,
@@ -755,6 +761,8 @@ impl NativeViewportSession {
 
             points.push(BridgeJointScreenPoint {
                 bone: bone.clone(),
+                parent,
+                world: BridgeVec3 { x: world[0], y: world[1], z: world[2] },
                 x: screen_x,
                 y: screen_y,
                 depth: ndc_z,
