@@ -1,8 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fresh_builder/src/workspace/builder_3d_icon.dart';
 import 'package:fresh_builder/src/workspace/current_builder_ui.dart';
 
 void main() {
+  test('web atlas category mappings', () {
+    expect(Builder3DIcon.names.length, 24);
+    expect(Builder3DIcon.categoryName('BaseCharacter'), 'base-character');
+    expect(Builder3DIcon.categoryName('Hats'), 'hats');
+    expect(Builder3DIcon.categoryName('Ears'), 'ears');
+    expect(Builder3DIcon.categoryName('Shoes'), '');
+  });
   testWidgets('desktop category rail stays readable and switches categories', (tester) async {
     var selected = 0;
     await tester.pumpWidget(MaterialApp(
