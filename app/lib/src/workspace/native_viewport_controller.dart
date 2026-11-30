@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:fresh_builder_viewport_texture/fresh_builder_viewport_texture.dart';
@@ -10,6 +11,11 @@ class NativeViewportController extends ChangeNotifier {
   final FreshBuilderViewportTexture _textureBridge =
       FreshBuilderViewportTexture();
   int? _textureId;
+  ui.Image? _frameImage;
+  int _frameRequest = 0;
+  bool _disposed = false;
+  ui.Image? get frameImage => _frameImage;
+  static const _preferReadback = bool.fromEnvironment('FRESHBUILDER_READBACK', defaultValue: true);
   String? _textureError;
   BridgeCameraState? _camera;
   NativeSceneStatus? _sceneStatus;
@@ -238,7 +244,7 @@ class NativeViewportController extends ChangeNotifier {
     if (_session == null || _pendingScenes.isEmpty) return;
     final keys = _pendingScenes.keys.toList(growable: false);
     for (final key in keys) {
-      await _loadSceneKey(key);
+      try { await _loadSceneKey(key); } catch (_) { /* Error is retained in sceneError. */ }
     }
   }
 
@@ -254,6 +260,7 @@ class NativeViewportController extends ChangeNotifier {
         metersPerUnit: pending.metersPerUnit,
       );
       if (_sceneStatus?.loadedToGpu == true) {
+        _camera = await session.cameraState();
         _loadedSceneKeys.add(sceneKey);
         _jointNamesByScene[sceneKey] =
             await session.sceneJointNames(sceneKey: sceneKey);
@@ -272,12 +279,16 @@ class NativeViewportController extends ChangeNotifier {
         _transformGestureOrigin.remove(sceneKey);
         _transformWriteTail.remove(sceneKey);
       }
+      if (_sceneStatus?.loadedToGpu != true) {
+        throw StateError('Model could not be uploaded: ${_sceneStatus?.format ?? "unknown"} (${_sceneStatus?.readiness ?? "unknown"})');
+      }
       _sceneError = null;
       await _markTextureFrame();
       notifyListeners();
     } catch (error) {
       _sceneError = error.toString();
       notifyListeners();
+      rethrow;
     }
   }
 
@@ -752,7 +763,8 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<void> _ensureTexture() async {
-    if (!_textureBridge.supported || _textureId != null) return;
+    if ((_preferReadback && defaultTargetPlatform == TargetPlatform.windows) ||
+        !_textureBridge.supported || _textureId != null) return;
     try {
       _textureId = await _textureBridge.create();
       _textureError = null;
@@ -763,13 +775,50 @@ class NativeViewportController extends ChangeNotifier {
 
   Future<void> _markTextureFrame() async {
     final session = _session;
-    if (_textureId == null || session == null) return;
+    if (session == null || _disposed) return;
+    if (_textureId != null) {
+      try {
+        await session.publishFrame();
+        await _textureBridge.markFrame();
+        _textureError = null;
+        return;
+      } catch (_) {
+        try { await _textureBridge.dispose(); } catch (_) {}
+        _textureId = null;
+      }
+    }
+    final request = ++_frameRequest;
     try {
-      await session.publishFrame();
-      await _textureBridge.markFrame();
+      final frame = await session.readViewportFrame();
+      if (_disposed || request != _frameRequest) return;
+      if (frame.width <= 0 || frame.height <= 0 ||
+          frame.rgba.length != frame.width * frame.height * 4) {
+        throw StateError('Native renderer returned invalid RGBA data');
+      }
+      final buffer = await ui.ImmutableBuffer.fromUint8List(Uint8List.fromList(frame.rgba));
+      ui.Image? image;
+      try {
+        final descriptor = ui.ImageDescriptor.raw(buffer,
+          width: frame.width, height: frame.height,
+          pixelFormat: ui.PixelFormat.rgba8888);
+        try {
+          final codec = await descriptor.instantiateCodec();
+          try { image = (await codec.getNextFrame()).image; }
+          finally { codec.dispose(); }
+        } finally { descriptor.dispose(); }
+      } finally { buffer.dispose(); }
+      if (_disposed || request != _frameRequest) {
+        image?.dispose();
+        return;
+      }
+      final previous = _frameImage;
+      _frameImage = image;
       _textureError = null;
+      previous?.dispose();
     } catch (error) {
-      _textureError = error.toString();
+      if (!_disposed && request == _frameRequest) {
+        _textureError = 'GPU frame readback failed: $error';
+      }
     }
   }
 
@@ -780,6 +829,10 @@ class NativeViewportController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _frameRequest++;
+    _frameImage?.dispose();
+    _frameImage = null;
     unawaited(_textureBridge.dispose());
     _textureId = null;
     _session?.dispose();
