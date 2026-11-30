@@ -117,7 +117,7 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      height: 74,
+      height: 68,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: colors.surface.withValues(alpha: 0.96),
