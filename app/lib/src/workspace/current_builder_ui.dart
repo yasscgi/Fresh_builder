@@ -16,7 +16,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      width: 88,
+      width: 92,
       padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
       decoration: BoxDecoration(
         color: colors.surface.withValues(alpha: 0.985),
@@ -26,7 +26,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 34,
+            blurRadius: 8,
             offset: const Offset(10, 0),
           ),
         ],
@@ -45,7 +45,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
               onTap: () => onSelect(index),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
-                constraints: const BoxConstraints(minHeight: 60),
+                constraints: const BoxConstraints(minHeight: 64),
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                 decoration: BoxDecoration(
                   gradient: active
@@ -68,7 +68,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
                       ? [
                           BoxShadow(
                             color: colors.primary.withValues(alpha: 0.26),
-                            blurRadius: 20,
+                            blurRadius: 4,
                           ),
                         ]
                       : null,
@@ -79,18 +79,18 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
                     Icon(
                       item.$1,
                       size: 22,
-                      color: active ? Colors.white : colors.onSurfaceVariant,
+                      color: active ? colors.onPrimary : colors.onSurfaceVariant,
                     ),
                     const SizedBox(height: 5),
                     Text(
                       item.$2,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.w900,
-                        color: active ? Colors.white : colors.onSurfaceVariant,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: active ? colors.onPrimary : colors.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -173,7 +173,7 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
                   Icon(
                     item.$1,
                     size: 21,
-                    color: active ? Colors.white : colors.onSurfaceVariant,
+                    color: active ? colors.onPrimary : colors.onSurfaceVariant,
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -183,7 +183,7 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 7.5,
                       fontWeight: FontWeight.w800,
-                      color: active ? Colors.white : colors.onSurfaceVariant,
+                      color: active ? colors.onPrimary : colors.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -284,14 +284,14 @@ class CurrentBuilderRigRail extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: tablet ? 18 : 16, color: active ? Colors.white : colors.onSurfaceVariant),
+            Icon(icon, size: tablet ? 18 : 16, color: active ? colors.onPrimary : colors.onSurfaceVariant),
             const SizedBox(height: 1),
             Text(
               label,
               style: TextStyle(
                 fontSize: tablet ? 9 : 8,
-                fontWeight: FontWeight.w900,
-                color: active ? Colors.white : colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                color: active ? colors.onPrimary : colors.onSurfaceVariant,
               ),
             ),
           ],
@@ -430,7 +430,7 @@ class _CurrentBuilderViewControlsState extends State<CurrentBuilderViewControls>
             label,
             style: TextStyle(
               fontSize: 6.5,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
