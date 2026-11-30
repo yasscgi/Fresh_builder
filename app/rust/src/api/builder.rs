@@ -227,6 +227,7 @@ struct NativeViewportSessionInner {
     renderer: ViewportRenderer,
     camera: ViewportCamera,
     scenes: BTreeMap<String, GpuScene>,
+    dark_background: bool,
 }
 
 fn runtime_trace(stage: &str) {
@@ -260,7 +261,7 @@ impl NativeViewportSessionInner {
         self.renderer.render_scenes(
             &scenes,
             view_projection,
-            [0.035, 0.043, 0.098, 1.0],
+            if self.dark_background { [0.018,0.022,0.031,1.0] } else { [0.82,0.85,0.90,1.0] },
         );
     }
 
@@ -427,8 +428,16 @@ impl NativeViewportSession {
                 renderer,
                 camera,
                 scenes: BTreeMap::new(),
+                dark_background: false,
             }),
         })
+    }
+
+    pub fn set_viewport_dark(&self, dark: bool) -> Result<(), String> {
+        let mut inner = self.lock_inner()?;
+        inner.dark_background = dark;
+        inner.render_frame();
+        Ok(())
     }
 
     pub fn resize(&self, width: u32, height: u32) -> Result<(), String> {

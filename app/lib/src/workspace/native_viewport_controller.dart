@@ -18,6 +18,8 @@ class NativeViewportController extends ChangeNotifier {
   ui.Image? _frameImage;
   int _frameRequest = 0;
   bool _disposed = false;
+  bool _darkBackground = false;
+  bool _backgroundUpdating = false;
   ui.Image? get frameImage => _frameImage;
   static const _preferReadback = bool.fromEnvironment('FRESHBUILDER_READBACK', defaultValue: true);
   String? _textureError;
@@ -154,8 +156,8 @@ class NativeViewportController extends ChangeNotifier {
       _height = height;
       _camera = await session.cameraState();
       await _ensureTexture();
-      await session.renderFrame();
-      await _markTextureFrame();
+      await session.setViewportDark(dark: _darkBackground);
+      await _markTextureFrame(alreadyRendered: true);
     } catch (error) {
       _error = error.toString();
       _session?.dispose();
@@ -166,6 +168,24 @@ class NativeViewportController extends ChangeNotifier {
       done.complete();
       if (!_disposed) notifyListeners();
     }
+  }
+
+  Future<void> setDarkBackground(bool dark) async {
+    if (_darkBackground == dark) return;
+    _darkBackground = dark;
+    if (_backgroundUpdating || !ready || _disposed) return;
+    _backgroundUpdating = true;
+    try {
+      bool applied;
+      do {
+        applied = _darkBackground;
+        await _session!.setViewportDark(dark: applied);
+        await _markTextureFrame(alreadyRendered: true);
+      } while (!_disposed && applied != _darkBackground);
+      if (!_disposed) notifyListeners();
+    } catch (error) {
+      if (!_disposed) { _sceneError = error.toString(); notifyListeners(); }
+    } finally { _backgroundUpdating = false; }
   }
 
   Future<void> resize({

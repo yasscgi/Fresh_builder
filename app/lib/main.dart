@@ -46,7 +46,7 @@ class FreshBuilderApp extends StatefulWidget {
 }
 
 class _FreshBuilderAppState extends State<FreshBuilderApp> {
-  ThemeMode _themeMode = ThemeMode.dark;
+  ThemeMode _themeMode = ThemeMode.light;
 
   static ThemeData _theme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
@@ -68,7 +68,7 @@ class _FreshBuilderAppState extends State<FreshBuilderApp> {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: dark ? const Color(0xFF101219) : const Color(0xFFF2F4F8),
+      scaffoldBackgroundColor: dark ? const Color(0xFF101219) : const Color(0xFFF3F5F9),
       dividerColor: scheme.outlineVariant,
       fontFamily: 'Segoe UI',
       visualDensity: VisualDensity.standard,
@@ -170,6 +170,16 @@ class _BuilderPageState extends State<BuilderPage> {
     if (widget.cloudReady) {
       _assetCache = BuilderAssetDiskCache();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Theme changes are propagated after layout, not during widget build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_nativeViewport.setDarkBackground(dark));
+    });
   }
 
   void _scheduleLocalAutosave() {
@@ -2813,7 +2823,7 @@ class BuilderViewport extends StatelessWidget {
                 if (textureId != null)
                   FreshBuilderTextureView(textureId: textureId)
                 else if (nativeController.frameImage != null)
-                  RawImage(image: nativeController.frameImage, fit: BoxFit.fill, filterQuality: FilterQuality.low)
+                  RawImage(image: nativeController.frameImage, fit: BoxFit.fill, filterQuality: FilterQuality.medium)
                 else
                   CustomPaint(
                     painter: _ViewportPainter(
