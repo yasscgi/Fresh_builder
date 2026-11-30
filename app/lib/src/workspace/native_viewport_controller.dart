@@ -452,6 +452,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgeSafeRepairReport?> previewSafeRepair() async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {
@@ -466,6 +467,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgeExportStatus?> exportRepairedStl(String path) async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {
@@ -480,6 +482,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgeExportStatus?> exportRepaired3mf(String path) async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {
@@ -494,6 +497,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgePrintValidation?> validateCurrentPrint() async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {
@@ -508,6 +512,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgeExportStatus?> exportCurrent3mf(String path) async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {
@@ -522,6 +527,7 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<BridgeExportStatus?> exportCurrentStl(String path) async {
+    await Future.wait(_transformWriteTail.values.toList());
     final session = _session;
     if (session == null || _error != null) return null;
     try {

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:url_launcher/url_launcher.dart';
+import 'src/cloud/native_print_export.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -401,38 +404,68 @@ class _BuilderPageState extends State<BuilderPage> {
     }
   }
 
-  Future<void> _exportCurrentStl() async {
-    if (_selectedProduct?.creditsEnabled == true) {
-      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
+  Future<void> _exportCurrentStl() => _runPrintExport('stl');
+
+  Future<void> _runPrintExport(String format, {bool repaired = false}) async {
+    if (_workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
+    final product = _selectedProduct;
+    if (product == null || _sceneSelections.isEmpty) {
+      _workspace.setBusy(false,status:'Open a product and equip printable assets first.');
       return;
     }
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
-    _workspace.setBusy(true, status: 'Baking current pose to STL…');
+    _workspace.setBusy(true,status:'Checking export access…');
     try {
-      final result = await _persistence.exportCurrentStl(
-        productName: productName,
-        viewport: _nativeViewport,
+      final service = NativePrintExport();
+      final access = await service.checkAccess(product.id);
+      if (!mounted) return;
+      if (access.requiresCredits) {
+        final accepted = await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
+          title:Text('Export ${format.toUpperCase()} with Credits'),
+          content:Text('A new export costs ${access.cost} Credits. Available: ${access.available}. An identical previously completed export may be reused without another charge. Continue?'),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Export')),
+          ],
+        ));
+        if (accepted != true || !mounted) return;
+      }
+      final result = await service.export(
+        productId:product.id,productName:product.name,format:format,
+        access:access,viewport:_nativeViewport,repaired:repaired,
+        onProgress:(status){if(mounted)_workspace.setBusy(true,status:status);},
       );
       if (!mounted) return;
-      final validation = result.validation;
-      final quality = validation.watertight
-          ? 'Clean'
-          : 'Warnings: ${validation.connectedComponents} shells, '
-              '${validation.boundaryEdges} boundary, '
-              '${validation.nonManifoldEdges} non-manifold, '
-              '${validation.inconsistentWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            'STL saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
-    } on BuilderExportValidationException catch (error) {
+      _workspace.setBusy(false,status:'${format.toUpperCase()} saved · ${result.triangles} triangles');
+      await showDialog<void>(context:context,builder:(context)=>AlertDialog(
+        title:Text('${format.toUpperCase()} exported'),
+        content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          SelectableText(result.path),
+          const SizedBox(height:8),
+          Text(result.watertight?'Geometry validation passed.':'Geometry has topology warnings; check the slicer before printing.'),
+          if(access.requiresCredits) Text(result.charged==0?'Previously completed export reused.':'${result.charged} Credits charged.'),
+        ]),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Close')),
+          FilledButton(onPressed:() async {
+            try {
+              if(Platform.isWindows) {
+                await Process.start('explorer.exe',[File(result.path).parent.path],mode:ProcessStartMode.detached);
+              } else {
+                await launchUrl(Uri.directory(File(result.path).parent.path),mode:LaunchMode.externalApplication);
+              }
+            } catch (_) {}
+          },child:const Text('Open folder')),
+        ],
+      ));
+    } catch(error) {
       if (!mounted) return;
-      _workspace.setBusy(false, status: error.message);
-    } catch (_) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: 'STL export failed');
+      _workspace.setBusy(false,status:'Export failed: $error');
+      await showDialog<void>(context:context,builder:(context)=>AlertDialog(
+        title:const Text('Export could not finish'),content:SelectableText(error.toString()),
+        actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Close'))],
+      ));
+    } finally {
+      if(mounted && _workspace.busy) _workspace.setBusy(false,status:null);
     }
   }
 
@@ -587,11 +620,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _repairAndExport() async {
-    if (_selectedProduct?.creditsEnabled == true) {
-      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
-      return;
-    }
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
+    if (_workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
     _workspace.setBusy(true, status: 'Previewing safe print repair…');
     try {
       final preview = await _persistence.previewSafeRepair(
@@ -674,77 +703,14 @@ class _BuilderPageState extends State<BuilderPage> {
       );
 
       if (!mounted || choice == null) return;
-      _workspace.setBusy(
-        true,
-        status: choice == 'stl'
-            ? 'Repairing baked geometry → STL…'
-            : 'Repairing baked geometry → 3MF…',
-      );
-
-      final result = choice == 'stl'
-          ? await _persistence.exportRepairedStl(
-              productName: productName,
-              viewport: _nativeViewport,
-            )
-          : await _persistence.exportRepaired3mf(
-              productName: productName,
-              viewport: _nativeViewport,
-            );
-
-      if (!mounted) return;
-      final repair = result.repair;
-      final quality = repair.watertight
-          ? 'Watertight'
-          : 'Warnings remain: ${repair.remainingShells} shells, '
-              '${repair.remainingBoundaryEdges} boundary, '
-              '${repair.remainingNonManifoldEdges} non-manifold, '
-              '${repair.remainingWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            'Repaired ${choice.toUpperCase()} saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
+      await _runPrintExport(choice, repaired: true);
     } catch (_) {
       if (!mounted) return;
       _workspace.setBusy(false, status: 'Safe repair/export failed');
     }
   }
 
-  Future<void> _exportCurrent3mf() async {
-    if (_selectedProduct?.creditsEnabled == true) {
-      _workspace.setBusy(false, status: 'Credit-based exports must be completed on FreshSTL.com.');
-      return;
-    }
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
-    _workspace.setBusy(true, status: 'Baking current pose to 3MF…');
-    try {
-      final result = await _persistence.exportCurrent3mf(
-        productName: productName,
-        viewport: _nativeViewport,
-      );
-      if (!mounted) return;
-      final validation = result.validation;
-      final quality = validation.watertight
-          ? 'Clean'
-          : 'Warnings: ${validation.connectedComponents} shells, '
-              '${validation.boundaryEdges} boundary, '
-              '${validation.nonManifoldEdges} non-manifold, '
-              '${validation.inconsistentWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            '3MF saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
-    } on BuilderExportValidationException catch (error) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: error.message);
-    } catch (_) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: '3MF export failed');
-    }
-  }
+  Future<void> _exportCurrent3mf() => _runPrintExport('3mf');
 
   Future<void> _setRigMode(BridgeRigMode mode) async {
     if (_workspace.navigationLocked || _workspace.busy) return;

@@ -19,6 +19,7 @@ pub fn encode_binary_stl(scene: &RenderScene) -> Result<Vec<u8>, String> {
         .into_iter()
         .sum::<usize>();
 
+    if triangle_count == 0 { return Err("Cannot encode STL without triangles".into()); }
     if triangle_count > u32::MAX as usize {
         return Err("STL triangle count exceeds u32 capacity".to_owned());
     }
@@ -63,6 +64,7 @@ fn vertex_position(
 ) -> Result<[f32; 3], String> {
     mesh.vertices
         .get(index as usize)
+        .filter(|vertex| vertex.position.iter().all(|v| v.is_finite() && (*v * 1000.0).is_finite()))
         .map(|vertex| vertex.position)
         .ok_or_else(|| {
             format!(
