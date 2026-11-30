@@ -182,7 +182,7 @@ class NativeViewportController extends ChangeNotifier {
       _height = height;
       await _markTextureFrame();
       for (final sceneKey in _loadedSceneKeys) {
-        await _refreshJointScreenPoints(sceneKey);
+        await _refreshJointScreenPoints(sceneKey, depthAware: false);
       }
       notifyListeners();
     } catch (error) {
@@ -191,10 +191,10 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
-  void orbit(double deltaX, double deltaY, {double sensitivity = 0.008}) {
+  void orbit(double deltaX, double deltaY, {double sensitivity = 0.0105}) {
     if (_session == null || _error != null || _importing || _initializing) return;
     _pendingOrbitX += deltaX;
-    _pendingOrbitY += deltaY;
+    _pendingOrbitY -= deltaY; // Web spherical phi decreases as screen Y increases.
     if (!_orbitInFlight) {
       unawaited(_flushOrbit(sensitivity));
     }
@@ -221,7 +221,7 @@ class NativeViewportController extends ChangeNotifier {
       }
       await _markTextureFrame();
       for (final sceneKey in _loadedSceneKeys) {
-        await _refreshJointScreenPoints(sceneKey);
+        await _refreshJointScreenPoints(sceneKey, depthAware: false);
       }
       notifyListeners();
     } catch (error) {
@@ -259,7 +259,7 @@ class NativeViewportController extends ChangeNotifier {
       }
       await _markTextureFrame();
       for (final sceneKey in _loadedSceneKeys) {
-        await _refreshJointScreenPoints(sceneKey);
+        await _refreshJointScreenPoints(sceneKey, depthAware: false);
       }
       notifyListeners();
     } catch (error) {
@@ -318,10 +318,9 @@ class NativeViewportController extends ChangeNotifier {
         _loadedSceneKeys.add(sceneKey);
         _jointNamesByScene[sceneKey] =
             await _nativeStep('Joint names', session.sceneJointNames(sceneKey: sceneKey));
-        _sceneTransforms.putIfAbsent(
-          sceneKey,
-          () => const NativeSceneTransform(),
-        );
+        _sceneTransforms[sceneKey] = const NativeSceneTransform();
+        _transformUndo.remove(sceneKey);
+        _transformRedo.remove(sceneKey);
         // First frame does not need a costly GPU depth readback for rig overlays.
         onProgress?.call('Preparing rig controls…');
         await _nativeStep('Initial rig projection', _refreshJointScreenPoints(sceneKey, depthAware: false));
@@ -794,9 +793,57 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
+  double _panX = 0, _panY = 0;
+  bool _panning = false;
+
+  void pan(double dx, double dy) {
+    if (!ready || _importing || _disposed) return;
+    _panX += dx;
+    _panY += dy;
+    if (!_panning) unawaited(_flushPan());
+  }
+
+  Future<void> _flushPan() async {
+    final session = _session;
+    if (session == null || _panning) return;
+    _panning = true;
+    try {
+      while (ready && !_disposed && (_panX.abs() + _panY.abs() > 0.001)) {
+        final dx = _panX, dy = _panY;
+        _panX = 0; _panY = 0;
+        _camera = await session.panCamera(deltaX: dx, deltaY: dy);
+        await _markTextureFrame();
+        for (final key in _loadedSceneKeys.toList()) {
+          await _refreshJointScreenPoints(key, depthAware: false);
+        }
+        if (!_disposed) notifyListeners();
+      }
+    } catch (error) {
+      _error = error.toString();
+      if (!_disposed) notifyListeners();
+    } finally { _panning = false; }
+  }
+
+  Future<void> frameAllModels() async {
+    final session = _session;
+    if (!ready || _importing || session == null) return;
+    try {
+      _camera = await session.frameAllModels();
+      await _markTextureFrame();
+      for (final key in _loadedSceneKeys.toList()) {
+        await _refreshJointScreenPoints(key, depthAware: false);
+      }
+      if (!_disposed) notifyListeners();
+    } catch (error) {
+      _sceneError = error.toString();
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> setViewPreset(String preset) async {
     final session = _session;
-    if (session == null || _error != null) return;
+    if (session == null || _error != null || _importing) return;
+    _pendingOrbitX = 0; _pendingOrbitY = 0;
 
     final nativePreset = switch (preset.toLowerCase()) {
       'front' => BridgeViewPreset.front,
@@ -812,7 +859,7 @@ class NativeViewportController extends ChangeNotifier {
       _camera = await session.setViewPreset(preset: nativePreset);
       await _markTextureFrame();
       for (final sceneKey in _loadedSceneKeys) {
-        await _refreshJointScreenPoints(sceneKey);
+        await _refreshJointScreenPoints(sceneKey, depthAware: false);
       }
       notifyListeners();
     } catch (error) {
