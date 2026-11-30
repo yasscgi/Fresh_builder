@@ -1086,7 +1086,9 @@ class _BuilderPageState extends State<BuilderPage> {
   Future<void> _preloadEditableText(BuilderCloudData data) async {
     final occupied=<String>{};
     for(final asset in data.assets.where((a)=>a.type=='curve_text')) {
-      for(final variation in asset.variations.isEmpty?[null]:asset.variations) {
+      if (!mounted) return;
+      final variants=asset.variations.isEmpty ? <BuilderCloudVariation?>[null] : asset.variations;
+      for(final variation in variants) {
         final choice=BuilderAssetChoice(asset:asset,variation:variation);
         final key=_nativeSceneKey(choice);
         if(occupied.contains(key)||_sceneSelections.containsKey(key))continue;
@@ -1095,6 +1097,7 @@ class _BuilderPageState extends State<BuilderPage> {
           _workspace.setBusy(true,status:'Loading editable text…');
           await _loadEditableText(choice,EditableTextStyle(value:template.defaultText));
           occupied.add(key);
+          break;
         }catch(error){NativeViewportController.traceLoadStage('Skipped editable text template: ${error.runtimeType}');}
       }
     }
@@ -1372,7 +1375,7 @@ class _BuilderPageState extends State<BuilderPage> {
       }
       await _preloadBaseCharacter(data);
       if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadDefaultAssets(data);
-      if (mounted && _sceneSelections.isNotEmpty) await _preloadEditableText(data);
+      if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadEditableText(data);
       if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
