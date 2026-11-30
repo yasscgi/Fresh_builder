@@ -39,9 +39,26 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
         )
     })?;
 
-    // A character can contain several mesh objects sharing one armature.
-    // Collect all deforming bones and ancestors before decoding any mesh.
-    let (skeleton, bone_joint_indices) = build_skeleton(&scene)?;
+    // Builder FBX files are individual assets. Some exporters preserve hidden
+    // authoring flags on every object, even though the geometry is intentional.
+    // Prefer visible polygon meshes, but if none exist, include hidden meshes.
+    let mut polygon_nodes = 0usize;
+    let mut visible_polygon_nodes = 0usize;
+    let mut source_faces = 0usize;
+    for node in &scene.nodes {
+        if node.is_root { continue; }
+        let Some(mesh) = &node.mesh else { continue; };
+        source_faces += mesh.faces.len();
+        if mesh.num_triangles == 0 || mesh.faces.is_empty() { continue; }
+        polygon_nodes += 1;
+        if node.visible { visible_polygon_nodes += 1; }
+    }
+    let include_hidden = visible_polygon_nodes == 0 && polygon_nodes > 0;
+    if include_hidden {
+        eprintln!("FreshBuilder FBX: all {polygon_nodes} polygon mesh nodes are hidden; importing the asset geometry");
+    }
+    // Both skeleton collection and geometry decoding must use the same policy.
+    let (skeleton, bone_joint_indices) = build_skeleton(&scene, include_hidden)?;
 
     let mut rendered = RenderScene {
         meshes: Vec::new(),
@@ -49,7 +66,7 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
     };
 
     for node in &scene.nodes {
-        if node.is_root || !node.visible {
+        if node.is_root || (!node.visible && !include_hidden) {
             continue;
         }
 
@@ -167,8 +184,8 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
 
     if rendered.is_empty() {
         return Err(format!(
-            "FBX {} contains no renderable mesh geometry",
-            path.display()
+            "FBX {} contains no renderable mesh geometry ({} nodes, {} mesh objects with polygon triangles, {} visible polygon objects, {} source faces, hidden fallback: {})",
+            path.display(), scene.nodes.len(), polygon_nodes, visible_polygon_nodes, source_faces, include_hidden
         ));
     }
 
@@ -178,13 +195,15 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
 
 fn build_skeleton(
     scene: &ufbx::Scene,
- ) -> Result<(RenderSkeleton, HashMap<u32, u16>), String> {
+    include_hidden: bool,
+) -> Result<(RenderSkeleton, HashMap<u32, u16>), String> {
     let mut included = HashSet::<u32>::new();
     let mut inverse_by_node = HashMap::<u32, ufbx::Matrix>::new();
 
     for node in &scene.nodes {
-        if node.is_root || !node.visible { continue; }
+        if node.is_root || (!node.visible && !include_hidden) { continue; }
         let Some(mesh) = &node.mesh else { continue; };
+        if mesh.num_triangles == 0 || mesh.faces.is_empty() { continue; }
         if mesh.skin_deformers.len() > 1 {
             return Err(format!("FBX node '{}' has multiple skin deformers on one mesh; only one per mesh is supported.", node.element.name));
         }
@@ -368,6 +387,25 @@ fn normalize_vec3(value: ufbx::Vec3) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Run against the actual locally cached model, not a synthetic triangle.
+    // The Windows updater supplies a path only for this targeted test.
+    #[test]
+    fn cached_builder_fbx_import() {
+        let Some(path) = std::env::var_os("FRESHBUILDER_TEST_FBX") else {
+            eprintln!("No FRESHBUILDER_TEST_FBX specified; skipping local asset check");
+            return;
+        };
+        let scene = decode_fbx_scene(std::path::PathBuf::from(path)).expect("Cached Builder FBX must decode");
+        assert!(scene.vertex_count() > 0);
+        assert!(scene.index_count() >= 3);
+        let pose = builder_render::SkeletonPose::from_skeleton(&scene.skeleton).expect("Valid rig");
+        let palette = pose.palette().expect("Valid skin palette");
+        assert!(palette.iter().flatten().flatten().all(|v| v.is_finite()));
+        eprintln!("FBX regression passed: {} meshes, {} vertices, {} joints, {} skinned meshes",
+            scene.meshes.len(), scene.vertex_count(), scene.joint_count(),
+            scene.meshes.iter().filter(|mesh| mesh.skinned).count());
+    }
 
     #[test]
     fn shared_bone_preserves_distinct_mesh_bind_matrices_and_pose() {
