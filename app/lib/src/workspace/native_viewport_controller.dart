@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -53,7 +54,7 @@ class NativeViewportController extends ChangeNotifier {
   String? get sceneError => _sceneError;
   int? get textureId => _textureId;
   String? get textureError => _textureError;
-  bool get textureAvailable => _textureId != null;
+  bool get textureAvailable => _textureId != null || _frameImage != null;
   int get physicalWidth => _width;
   int get physicalHeight => _height;
   bool hasLoadedScene(String sceneKey) => _loadedSceneKeys.contains(sceneKey);
@@ -73,8 +74,10 @@ class NativeViewportController extends ChangeNotifier {
     required double logicalHeight,
     required double devicePixelRatio,
   }) async {
-    final width = _physicalExtent(logicalWidth, devicePixelRatio);
-    final height = _physicalExtent(logicalHeight, devicePixelRatio);
+    final largest = logicalWidth > logicalHeight ? logicalWidth : logicalHeight;
+    final scale = largest * devicePixelRatio > 2048 ? 2048 / largest : devicePixelRatio;
+    final width = _physicalExtent(logicalWidth, scale);
+    final height = _physicalExtent(logicalHeight, scale);
 
     if (_session != null) {
       await resize(
@@ -233,7 +236,8 @@ class NativeViewportController extends ChangeNotifier {
           metersPerUnit.isFinite && metersPerUnit > 0 ? metersPerUnit : 1,
     );
 
-    if (_session == null) {
+    if (_session == null || _initializing) {
+      if (_error != null) throw StateError(_error!);
       notifyListeners();
       return;
     }
