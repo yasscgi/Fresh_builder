@@ -1047,7 +1047,8 @@ class _BuilderPageState extends State<BuilderPage> {
     final key=sceneKey??_nativeSceneKey(choice);
     final same=_sceneSelections[key]?.selectionKey==choice.selectionKey && _nativeViewport.hasLoadedScene(key);
     final previous=same?_nativeViewport.sceneTransform(key):null;
-    final previousColor=same?_nativeViewport.editableTextSettings[key]?['color']:null;
+    final previousSettings = same ? _nativeViewport.editableTextSettings[key] : null;
+    final previousColor = previousSettings?['color'];
     final rgb=color??(previousColor is int?previousColor:template.color);
     final mesh=template.build(style);
     final dir=await (await getTemporaryDirectory()).createTemp('freshbuilder-text-');
