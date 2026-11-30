@@ -98,10 +98,12 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<T> _nativeStep<T>(String stage, Future<T> operation, {int seconds = 45}) async {
-    traceLoadStage('$stage started');
+    // Avoid synchronous disk logging for every interactive viewport frame.
+    final logStage = stage != 'GPU color readback';
+    if (logStage) traceLoadStage('$stage started');
     try {
       final value = await operation.timeout(Duration(seconds: seconds));
-      traceLoadStage('$stage completed');
+      if (logStage) traceLoadStage('$stage completed');
       return value;
     } on TimeoutException {
       _error = '$stage timed out. Restart FreshBuilder before trying another model.';
