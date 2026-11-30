@@ -8,6 +8,13 @@ enum BuilderTool { select, move, rotate, scale }
 class BuilderWorkspaceController extends ChangeNotifier {
   BuilderTool _tool = BuilderTool.select;
   bool _navigationLocked = false;
+  bool _panActive = false;
+  bool get panActive => _panActive;
+  void togglePan() {
+    if (_busy || _navigationLocked) return;
+    _panActive = !_panActive;
+    notifyListeners();
+  }
   bool _showRig = false;
   bool _busy = false;
   String? _status;
@@ -34,7 +41,9 @@ class BuilderWorkspaceController extends ChangeNotifier {
   }
 
   void selectTool(BuilderTool value) {
-    if (_tool == value) return;
+    if (_busy || _navigationLocked) return;
+    if (_tool == value && !_panActive) return;
+    _panActive = false;
     _tool = value;
     notifyListeners();
   }
