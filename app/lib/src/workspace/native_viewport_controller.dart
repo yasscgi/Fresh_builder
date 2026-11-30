@@ -49,6 +49,21 @@ class NativeViewportController extends ChangeNotifier {
   int _width = 0;
   int _height = 0;
 
+  Future<List<BridgeMaterialSet>> materialSets() async {
+    final session = _session;
+    if (!ready || _importing || session == null) return [];
+    return await session.materialSets();
+  }
+
+  Future<void> setMaterialColor(BridgeMaterialSet material, int rgb, {bool reset = false}) async {
+    final session = _session;
+    if (!ready || _importing || session == null) throw StateError('Load a model first.');
+    await session.setMaterialColor(sceneKey: material.sceneKey, name: material.name, color: rgb, reset: reset);
+    await _markTextureFrame();
+    if (_textureError != null) throw StateError(_textureError!);
+    if (!_disposed) notifyListeners();
+  }
+
   bool get ready => !_initializing && _session != null && _error == null;
   bool get initializing => _initializing;
   String? get error => _error;

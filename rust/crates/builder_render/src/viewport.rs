@@ -100,7 +100,12 @@ impl ViewportRenderer {
             scene,
             &self.pipeline.joint_palette_bind_group_layout,
             &self.pipeline.model_bind_group_layout,
+            &self.pipeline.material_bind_group_layout,
         )
+    }
+
+    pub fn set_scene_material_color(&self, scene: &mut GpuScene, name: &str, color: Option<u32>) -> Result<(), String> {
+        scene.set_material_color(&self.context.queue, name, color)
     }
 
     pub fn set_scene_model_transform(
@@ -224,6 +229,7 @@ impl ViewportRenderer {
                 pass.set_bind_group(1, &scene.joint_palette_bind_group, &[]);
                 pass.set_bind_group(2, &scene.model_bind_group, &[]);
                 for mesh in &scene.meshes {
+                    pass.set_bind_group(3, &mesh.material_bind_group, &[]);
                     pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                     pass.set_index_buffer(
                         mesh.index_buffer.slice(..),

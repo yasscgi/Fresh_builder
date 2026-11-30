@@ -269,6 +269,17 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
 
+  Future<void> _showMaterials() async {
+    if (_cloudLoading || _assetLoading) return;
+    final selectedKey = _selectedAsset == null ? null : _nativeSceneKey(_selectedAsset!);
+    final names = <String, String>{
+      for (final entry in _sceneSelections.entries) entry.key: entry.value.name,
+    };
+    await showDialog<void>(context: context, builder: (_) => _BuilderMaterialDialog(
+      viewport: _nativeViewport, selectedScene: selectedKey, assetNames: names,
+    ));
+  }
+
   Future<void> _saveCurrentDesign() async {
     final product = _selectedProduct;
     if (product == null) {
@@ -1184,6 +1195,7 @@ class _BuilderPageState extends State<BuilderPage> {
                   cloudReady: widget.cloudReady,
                   selectedProduct: _selectedProduct,
                   onProductSelected: _openProduct,
+                  onMaterials: _cloudLoading || _assetLoading || _selectedProduct == null ? null : _showMaterials,
                   rigController: _nativeRig,
                   onUndo: () => unawaited(_undoRig()),
                   onRedo: () => unawaited(_redoRig()),
@@ -1565,6 +1577,7 @@ class _TopBar extends StatelessWidget {
     required this.onToggleTheme, required this.cloudReady,
     required this.selectedProduct, required this.onProductSelected,
     required this.rigController, required this.onUndo, required this.onRedo,
+    required this.onMaterials,
   });
   final VoidCallback onToggleTheme;
   final bool cloudReady;
@@ -1573,6 +1586,7 @@ class _TopBar extends StatelessWidget {
   final NativeRigController rigController;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
+  final VoidCallback? onMaterials;
 
   @override
   Widget build(BuildContext context) {
@@ -1615,6 +1629,11 @@ class _TopBar extends StatelessWidget {
               const SizedBox(width: 12),
             ] else CloudProductPickerButton(cloudReady: cloudReady,
               selectedProduct: selectedProduct, onSelected: onProductSelected),
+            if (wide) ...[
+              OutlinedButton.icon(onPressed: onMaterials, icon: const Icon(Icons.palette_outlined, size: 18),
+                label: const Text('Colors & Material')),
+              const SizedBox(width: 8),
+            ] else _HeaderIconButton(icon: Icons.palette_outlined, tooltip: 'Colors & Material', onPressed: onMaterials),
             _HeaderIconButton(icon: Icons.undo_rounded, tooltip: 'Undo pose',
               onPressed: rigController.canUndo ? onUndo : null),
             _HeaderIconButton(icon: Icons.redo_rounded, tooltip: 'Redo pose',
@@ -3562,5 +3581,172 @@ class _ViewportPainter extends CustomPainter {
         oldDelegate.accent != accent ||
         oldDelegate.foreground != foreground ||
         oldDelegate.grid != grid;
+  }
+}
+
+
+/// Solid-color editor. Material groups are supplied by the real native model.
+class _BuilderMaterialDialog extends StatefulWidget {
+  const _BuilderMaterialDialog({required this.viewport, required this.selectedScene, required this.assetNames});
+  final NativeViewportController viewport;
+  final String? selectedScene;
+  final Map<String, String> assetNames;
+  @override
+  State<_BuilderMaterialDialog> createState() => _BuilderMaterialDialogState();
+}
+
+class _BuilderMaterialDialogState extends State<_BuilderMaterialDialog> {
+  static const _palette = <int>[0xf8fafc,0x334155,0xe11d48,0xfb7185,0xfacc15,0x22c55e,
+    0x14b8a6,0x38bdf8,0x6366f1,0xa855f7,0xc4b5fd,0xf472b6];
+  List<BridgeMaterialSet> _sets = [];
+  String? _selection;
+  bool _all = false, _loading = true, _saving = false;
+  String? _error;
+  final _hex = TextEditingController();
+  int _draft = 0xffffff;
+  String _key(BridgeMaterialSet m) => '${m.sceneKey}\u0000${m.name}';
+  List<BridgeMaterialSet> get _visible => _all || widget.selectedScene == null
+      ? _sets : _sets.where((m) => m.sceneKey == widget.selectedScene).toList();
+  BridgeMaterialSet? get _current {
+    final list = _visible;
+    for (final m in list) { if (_key(m) == _selection) return m; }
+    return list.isEmpty ? null : list.first;
+  }
+  String _format(int value) => '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  void _sync() {
+    final m = _current;
+    _selection = m == null ? null : _key(m);
+    _draft = m?.color ?? 0xffffff;
+    _hex.text = _format(_draft);
+  }
+  @override
+  void initState() {
+    super.initState();
+    _all = widget.selectedScene == null;
+    _refresh();
+  }
+  @override
+  void dispose() { _hex.dispose(); super.dispose(); }
+  Future<void> _refresh() async {
+    try {
+      final values = await widget.viewport.materialSets();
+      if (!mounted) return;
+      setState(() {
+        _sets = values;
+        if (_visible.isEmpty && _sets.isNotEmpty) _all = true;
+        _loading = false; _error = null; _sync();
+      });
+    } catch (_) {
+      if (mounted) setState(() { _loading = false; _error = 'Unable to read materials from the native model.'; });
+    }
+  }
+  void _pick(int value) {
+    setState(() { _draft = value; _hex.text = _format(value); _error = null; });
+  }
+  Future<void> _apply({bool reset = false}) async {
+    final target = _current;
+    if (target == null || _saving) return;
+    final value = reset ? target.originalColor : int.tryParse(_hex.text.trim().replaceFirst('#',''), radix: 16);
+    if (!reset && (!RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(_hex.text.trim()) || value == null)) {
+      setState(() => _error = 'Enter a valid six-digit hex color.'); return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.viewport.setMaterialColor(target, value!, reset: reset);
+      await _refresh();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Unable to update the material. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final target = _current;
+    final colors = Theme.of(context).colorScheme;
+    final hsv = HSVColor.fromColor(Color(0xff000000 | _draft));
+    return AlertDialog(
+      title: const Row(children: [Icon(Icons.palette_outlined), SizedBox(width: 10), Expanded(child: Text('Colors & Material'))]),
+      content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_loading) const Center(child: CircularProgressIndicator()) else ...[
+            const Text('Edit the Blender material sets on loaded models.'),
+            const SizedBox(height: 14),
+            SegmentedButton<bool>(
+              segments: [ButtonSegment(value: false, label: const Text('Selected model'), enabled: widget.selectedScene != null),
+                const ButtonSegment(value: true, label: Text('All equipped'))],
+              selected: {_all},
+              onSelectionChanged: _saving ? null : (values) => setState(() { _all = values.first; _selection = null; _sync(); }),
+            ),
+            const SizedBox(height: 12),
+            if (target == null) const Text('No material sets on loaded models. Select or load a model first.')
+            else ...[
+              Text('${_visible.length} material sets', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_key(target)),
+                initialValue: _key(target),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Material set', border: OutlineInputBorder()),
+                items: _visible.map((m) => DropdownMenuItem(value: _key(m),
+                  child: Row(children: [
+                    Container(width: 20, height: 20, decoration: BoxDecoration(color: Color(0xff000000 | m.color),
+                      borderRadius: BorderRadius.circular(4), border: Border.all(color: colors.outlineVariant))),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${widget.assetNames[m.sceneKey] ?? m.sceneKey} / ${m.name}', overflow: TextOverflow.ellipsis)),
+                  ]))).toList(),
+                onChanged: _saving ? null : (value) => setState(() { _selection = value; _sync(); }),
+              ),
+              const SizedBox(height: 14),
+              Row(children: [
+                Container(width: 52, height: 52, decoration: BoxDecoration(color: Color(0xff000000 | _draft),
+                  borderRadius: BorderRadius.circular(10), border: Border.all(color: colors.outline))),
+                const SizedBox(width: 12),
+                Expanded(child: TextField(controller: _hex, enabled: !_saving,
+                  decoration: const InputDecoration(labelText: 'Hex color', border: OutlineInputBorder()),
+                  onChanged: (text) {
+                    if (RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(text.trim())) {
+                      setState(() => _draft = int.parse(text.trim().replaceFirst('#',''), radix: 16));
+                    }
+                  },
+                  onSubmitted: (_) => _apply(),
+                )),
+              ]),
+              const SizedBox(height: 10),
+              Text('Hue ${hsv.hue.round()}°'),
+              Slider(value: hsv.hue, max: 360, onChanged: _saving ? null : (v) => _pick(hsv.withHue(v).toColor().toARGB32() & 0xffffff)),
+              Text('Saturation ${(hsv.saturation * 100).round()}%'),
+              Slider(value: hsv.saturation, onChanged: _saving ? null : (v) => _pick(hsv.withSaturation(v).toColor().toARGB32() & 0xffffff)),
+              Text('Brightness ${(hsv.value * 100).round()}%'),
+              Slider(value: hsv.value, onChanged: _saving ? null : (v) => _pick(hsv.withValue(v).toColor().toARGB32() & 0xffffff)),
+              const Text('Presets'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: _palette.map((rgb) =>
+                Tooltip(message: _format(rgb), child: InkWell(
+                  onTap: _saving ? null : () => _pick(rgb),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(width: 36, height: 36, decoration: BoxDecoration(
+                    color: Color(0xff000000 | rgb), borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _draft == rgb ? colors.primary : colors.outlineVariant, width: _draft == rgb ? 3 : 1)),
+                  ),
+                ))).toList()),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: _saving ? null : () => _apply(reset: true), child: const Text('Reset material'))),
+                const SizedBox(width: 8),
+                Expanded(child: FilledButton(onPressed: _saving ? null : () => _apply(), child: Text(_saving ? 'Applying…' : 'Apply color'))),
+              ]),
+              const SizedBox(height: 10),
+              Text('Solid viewport colors only. Textures, PBR appearance and saved-design/export colors are not supported in this version.', style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
+            child: Text(_error!, style: TextStyle(color: colors.error))),
+        ],
+      ))),
+      actions: [TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Close'))],
+    );
   }
 }

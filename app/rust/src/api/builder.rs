@@ -204,6 +204,14 @@ pub struct BridgeSceneTransform {
 }
 
 #[derive(Clone, Debug)]
+pub struct BridgeMaterialSet {
+    pub scene_key: String,
+    pub name: String,
+    pub color: u32,
+    pub original_color: u32,
+}
+
+#[derive(Clone, Debug)]
 pub struct BridgeViewportFrame {
     pub width: u32,
     pub height: u32,
@@ -545,6 +553,26 @@ impl NativeViewportSession {
                 skinned_mesh_count: 0,
             }),
         }
+    }
+
+    pub fn material_sets(&self) -> Result<Vec<BridgeMaterialSet>, String> {
+        let inner = self.lock_inner()?;
+        Ok(inner.scenes.iter().flat_map(|(key, scene)| {
+            scene.material_sets().into_iter().map(move |(name, color, original_color)| BridgeMaterialSet {
+                scene_key: key.clone(), name, color, original_color,
+            })
+        }).collect())
+    }
+
+    pub fn set_material_color(&self, scene_key: String, name: String, color: u32, reset: bool) -> Result<(), String> {
+        let mut inner = self.lock_inner()?;
+        {
+            let NativeViewportSessionInner { renderer, scenes, .. } = &mut *inner;
+            let scene = scenes.get_mut(&scene_key).ok_or_else(|| "Material model is no longer loaded".to_owned())?;
+            renderer.set_scene_material_color(scene, &name, if reset { None } else { Some(color & 0xffffff) })?;
+        }
+        inner.render_frame();
+        Ok(())
     }
 
     pub fn scene_joint_names(&self, scene_key: String) -> Result<Vec<String>, String> {

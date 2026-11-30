@@ -154,6 +154,7 @@ mod tests {
     fn rejects_out_of_range_weighted_joint_index() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "body".into(),
                 vertices: vec![RenderVertex {
                     joints: [2, 0, 0, 0],
@@ -180,6 +181,7 @@ mod tests {
     fn zero_weight_joint_indices_are_safe_for_unskinned_vertices() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "static".into(),
                 vertices: vec![RenderVertex {
                     joints: [u16::MAX; 4],

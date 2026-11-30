@@ -4,7 +4,7 @@ use std::{
 };
 
 use builder_render::{
-    identity_matrix, RenderJoint, RenderMesh, RenderScene, RenderSkeleton,
+    identity_matrix, RenderJoint, RenderMaterial, RenderMesh, RenderScene, RenderSkeleton,
     RenderVertex,
 };
 
@@ -103,14 +103,24 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
             }
             Some(values)
         } else { None };
-        let mut vertices =
-            Vec::<RenderVertex>::with_capacity(mesh.num_triangles * 3);
-        let mut indices = Vec::<u32>::with_capacity(mesh.num_triangles * 3);
+        let mut material_meshes = std::collections::BTreeMap::<usize, RenderMesh>::new();
         let mut tri_indices =
             vec![0_u32; (mesh.max_face_triangles * 3).max(3)];
         let normal_matrix = ufbx::matrix_for_normals(&node.geometry_to_world);
 
-        for &face in &mesh.faces {
+        for (face_index, &face) in mesh.faces.iter().enumerate() {
+            let slot = mesh.face_material.get(face_index).copied().unwrap_or(0) as usize;
+            let part = material_meshes.entry(slot).or_insert_with(|| {
+                let material = node.materials.get(slot).or_else(|| mesh.materials.get(slot));
+                let surface = material.map(|m| fbx_material(m)).unwrap_or_else(|| RenderMaterial {
+                    name: if slot == 0 { node.element.name.to_string() } else { format!("Material {}", slot + 1) },
+                    ..Default::default()
+                });
+                RenderMesh {
+                    name: format!("{}:{}", node.element.name, slot),
+                    material: surface, skinned: skin.is_some(), ..Default::default()
+                }
+            });
             let triangle_count = mesh.triangulate_face(&mut tri_indices, face);
             let corner_count = triangle_count as usize * 3;
 
@@ -158,28 +168,19 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
                     [0.0, 0.0]
                 };
 
-                let vertex_index = vertices.len() as u32;
-                vertices.push(RenderVertex {
+                let vertex_index = part.vertices.len() as u32;
+                part.vertices.push(RenderVertex {
                     position,
                     normal,
                     uv,
                     joints,
                     weights,
                 });
-                indices.push(vertex_index);
+                part.indices.push(vertex_index);
             }
         }
 
-        if vertices.is_empty() {
-            continue;
-        }
-
-        rendered.meshes.push(RenderMesh {
-            name: node.element.name.to_string(),
-            vertices,
-            indices,
-            skinned: skin.is_some(),
-        });
+        rendered.meshes.extend(material_meshes.into_values().filter(|part| !part.indices.is_empty()));
     }
 
     if rendered.is_empty() {
@@ -191,6 +192,18 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
 
     eprintln!("FreshBuilder FBX decoded {} vertices in {:?}", rendered.vertex_count(), started.elapsed());
     Ok(rendered)
+}
+
+fn fbx_material(material: &ufbx::Material) -> RenderMaterial {
+    let map = if material.pbr.base_color.has_value {
+        &material.pbr.base_color
+    } else { &material.fbx.diffuse_color };
+    let v = &map.value_vec4;
+    let color = if map.has_value {
+        [v.x as f32, v.y as f32, v.z as f32, 1.0].map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.65 })
+    } else { RenderMaterial::default().color };
+    let name = material.element.name.to_string();
+    RenderMaterial { name: if name.is_empty() { "Default".into() } else { name }, color }
 }
 
 fn build_skeleton(

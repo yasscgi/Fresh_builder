@@ -20,8 +20,35 @@ pub struct RenderSkeleton {
     pub joints: Vec<RenderJoint>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderMaterial {
+    pub name: String,
+    /// Linear RGB. Alpha stays opaque in the solid print preview.
+    pub color: [f32; 4],
+}
+impl Default for RenderMaterial {
+    fn default() -> Self { Self { name: "Default".into(), color: [0.65, 0.65, 0.65, 1.0] } }
+}
+
+pub fn linear_color_to_rgb(color: [f32; 4]) -> u32 {
+    let channel = |v: f32| -> u32 {
+        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let s = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0/2.4) - 0.055 };
+        (s * 255.0).round() as u32
+    };
+    (channel(color[0]) << 16) | (channel(color[1]) << 8) | channel(color[2])
+}
+pub fn rgb_to_linear_color(rgb: u32) -> [f32; 4] {
+    let channel = |shift: u32| {
+        let s = ((rgb >> shift) & 255) as f32 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    [channel(16), channel(8), channel(0), 1.0]
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderMesh {
+    pub material: RenderMaterial,
     pub name: String,
     pub vertices: Vec<RenderVertex>,
     pub indices: Vec<u32>,
@@ -117,9 +144,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn solid_material_rgb_round_trip() {
+        for rgb in [0, 0xffffff, 0x22c55e, 0xe11d48, 0x808080] {
+            assert_eq!(linear_color_to_rgb(rgb_to_linear_color(rgb)), rgb);
+        }
+    }
+
+    #[test]
     fn baking_model_transform_updates_geometry_and_removes_skinning() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "part".into(),
                 vertices: vec![RenderVertex {
                     position: [1.0, 0.0, 0.0],
@@ -158,6 +193,7 @@ mod tests {
     fn counts_scene_geometry_and_joints() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "body".into(),
                 vertices: vec![RenderVertex::default(); 3],
                 indices: vec![0, 1, 2],

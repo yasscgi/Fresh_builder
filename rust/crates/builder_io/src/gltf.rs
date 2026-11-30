@@ -100,6 +100,11 @@ pub fn decode_gltf_scene(path: impl AsRef<Path>, meters_per_unit: f32) -> Result
                 .unwrap_or_else(|| (0..positions.len() as u32).collect());
 
             meshes.push(RenderMesh {
+                material: builder_render::RenderMaterial {
+                    name: primitive.material().name().map(str::to_owned)
+                        .unwrap_or_else(|| primitive.material().index().map(|i| format!("Material {}", i + 1)).unwrap_or_else(|| "Default".into())),
+                    color: primitive.material().pbr_metallic_roughness().base_color_factor(),
+                },
                 name: mesh
                     .name()
                     .map(str::to_owned)

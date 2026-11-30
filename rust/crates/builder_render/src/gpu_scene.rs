@@ -22,6 +22,9 @@ pub struct GpuMesh {
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
     pub skinned: bool,
+    pub material_bind_group: wgpu::BindGroup,
+    material_buffer: wgpu::Buffer,
+    original_color: [f32; 4],
 }
 
 pub struct GpuScene {
@@ -37,6 +40,30 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
+    pub fn material_sets(&self) -> Vec<(String, u32, u32)> {
+        let mut sets = std::collections::BTreeMap::new();
+        for (source, gpu) in self.source_scene.meshes.iter().zip(&self.meshes) {
+            sets.entry(source.material.name.clone()).or_insert((
+                crate::linear_color_to_rgb(source.material.color),
+                crate::linear_color_to_rgb(gpu.original_color),
+            ));
+        }
+        sets.into_iter().map(|(name, (color, original))| (name, color, original)).collect()
+    }
+
+    pub fn set_material_color(&mut self, queue: &wgpu::Queue, name: &str, color: Option<u32>) -> Result<(), String> {
+        let mut matched = false;
+        for (source, gpu) in self.source_scene.meshes.iter_mut().zip(&self.meshes) {
+            if source.material.name != name { continue; }
+            matched = true;
+            let next = color.map(crate::rgb_to_linear_color).unwrap_or(gpu.original_color);
+            source.material.color = next;
+            queue.write_buffer(&gpu.material_buffer, 0, bytemuck::cast_slice(&next));
+        }
+        if matched { Ok(()) } else { Err("Material set no longer exists".into()) }
+    }
+
+
     pub fn baked_current_scene(&self) -> Result<RenderScene, String> {
         let palette = self.skeleton_pose.palette()?;
         let mut baked = self.source_scene.clone();
@@ -255,6 +282,7 @@ impl GpuContext {
         scene: &RenderScene,
         joint_palette_layout: &wgpu::BindGroupLayout,
         model_layout: &wgpu::BindGroupLayout,
+        material_layout: &wgpu::BindGroupLayout,
     ) -> Result<GpuScene, String> {
         self.validate_scene_for_upload(scene)?;
         let mut meshes = Vec::with_capacity(scene.meshes.len());
@@ -283,12 +311,25 @@ impl GpuContext {
                 usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             });
 
+            let material_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fresh Builder material color"),
+                contents: bytemuck::cast_slice(&mesh.material.color),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let material_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Fresh Builder material"),
+                layout: material_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: material_buffer.as_entire_binding() }],
+            });
             meshes.push(GpuMesh {
                 name: mesh.name.clone(),
                 vertex_buffer,
                 index_buffer,
                 index_count: mesh.indices.len() as u32,
                 skinned: mesh.skinned,
+                original_color: mesh.material.color,
+                material_buffer,
+                material_bind_group,
             });
         }
 
@@ -368,6 +409,7 @@ mod tests {
 
         let source = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "body".into(),
                 vertices: vec![RenderVertex {
                     position: [1.0, 0.0, 0.0],

@@ -19,6 +19,9 @@ var<storage, read> joint_palette: JointPalette;
 @group(2) @binding(0)
 var<uniform> model: Model;
 
+@group(3) @binding(0)
+var<uniform> material_color: vec4<f32>;
+
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -101,5 +104,5 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let light = normalize(vec3<f32>(0.35, 0.8, 0.45));
     let n = normalize(input.normal);
     let diffuse = max(dot(n, light), 0.18);
-    return vec4<f32>(vec3<f32>(0.56, 0.34, 0.95) * diffuse, 1.0);
+    return vec4<f32>(material_color.rgb * (0.28 + 0.72 * diffuse), 1.0);
 }

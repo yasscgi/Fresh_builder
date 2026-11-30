@@ -108,6 +108,7 @@ mod tests {
     fn encodes_one_binary_stl_triangle() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "triangle".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -129,6 +130,7 @@ mod tests {
     fn exports_engine_meters_as_stl_millimeters() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "unit".into(),
                 vertices: vec![
                     RenderVertex { position: [0.1, 0.0, 0.0], ..RenderVertex::default() },
@@ -150,6 +152,7 @@ mod tests {
     fn rejects_non_triangle_index_buffers() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "bad".into(),
                 vertices: vec![RenderVertex::default(); 4],
                 indices: vec![0, 1, 2, 3],

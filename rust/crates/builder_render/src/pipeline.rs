@@ -6,6 +6,7 @@ pub struct MeshPipeline {
     pub camera_bind_group: wgpu::BindGroup,
     pub joint_palette_bind_group_layout: wgpu::BindGroupLayout,
     pub model_bind_group_layout: wgpu::BindGroupLayout,
+    pub material_bind_group_layout: wgpu::BindGroupLayout,
 }
 
 impl MeshPipeline {
@@ -75,12 +76,22 @@ impl MeshPipeline {
                 }],
             });
 
+        let material_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Fresh Builder Material Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None,
+                }, count: None,
+            }],
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Fresh Builder Mesh Pipeline Layout"),
             bind_group_layouts: &[
                 Some(&camera_layout),
                 Some(&joint_palette_bind_group_layout),
                 Some(&model_bind_group_layout),
+                Some(&material_bind_group_layout),
             ],
             immediate_size: 0,
         });
@@ -135,6 +146,7 @@ impl MeshPipeline {
             camera_bind_group,
             joint_palette_bind_group_layout,
             model_bind_group_layout,
+            material_bind_group_layout,
         }
     }
 

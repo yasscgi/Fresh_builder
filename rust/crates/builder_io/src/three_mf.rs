@@ -177,6 +177,7 @@ mod tests {
     fn model_xml_exports_engine_meters_as_millimeters() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "unit".into(),
                 vertices: vec![
                     RenderVertex { position: [0.1, 0.0, 0.0], ..RenderVertex::default() },
@@ -200,6 +201,7 @@ mod tests {
     fn emits_zip_container_with_3mf_model() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "triangle".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },

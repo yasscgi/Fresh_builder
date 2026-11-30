@@ -178,6 +178,7 @@ mod tests {
     fn reports_physical_bounds_in_engine_meters() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "bounds".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -197,6 +198,7 @@ mod tests {
     fn detects_inconsistent_shared_edge_winding() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "winding".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -221,6 +223,7 @@ mod tests {
     fn counts_disconnected_triangle_shells() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "shells".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -243,6 +246,7 @@ mod tests {
     fn open_triangle_reports_three_boundary_edges() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "open".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
