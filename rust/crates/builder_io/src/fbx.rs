@@ -30,6 +30,7 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
         ..Default::default()
     };
 
+    let started = std::time::Instant::now();
     let scene = ufbx::load_file(path_str, opts).map_err(|error| {
         format!(
             "Failed to decode FBX {}: {}",
@@ -105,6 +106,15 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
             Some(&mesh.skin_deformers[0])
         };
 
+        // Resolve each unique control vertex only once. Triangle corners reuse
+        // the same skin weights; walking the skin list per corner is expensive.
+        let cached_weights = if let Some(skin) = skin {
+            let mut values = Vec::with_capacity(skin.vertices.len());
+            for index in 0..skin.vertices.len() {
+                values.push(skin_weights(skin, index, &bone_joint_indices)?);
+            }
+            Some(values)
+        } else { None };
         let mut vertices =
             Vec::<RenderVertex>::with_capacity(mesh.num_triangles * 3);
         let mut indices = Vec::<u32>::with_capacity(mesh.num_triangles * 3);
@@ -122,14 +132,10 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
                 let local_normal = mesh.vertex_normal[source_index];
 
                 let (position, normal, joints, weights) =
-                    if let Some(skin) = skin {
-                        let control_vertex =
-                            mesh.vertex_indices[source_index] as usize;
-                        let (joints, weights) = skin_weights(
-                            skin,
-                            control_vertex,
-                            &bone_joint_indices,
-                        )?;
+                    if let Some(cached) = &cached_weights {
+                        let control_vertex = mesh.vertex_indices[source_index] as usize;
+                        let (joints, weights) = *cached.get(control_vertex)
+                            .ok_or_else(|| format!("FBX skin vertex {control_vertex} is missing"))?;
 
                         (
                             vec3_to_f32(local_position),
@@ -194,6 +200,7 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
         ));
     }
 
+    eprintln!("FreshBuilder FBX decoded {} vertices in {:?}", rendered.vertex_count(), started.elapsed());
     Ok(rendered)
 }
 
@@ -290,7 +297,10 @@ fn skin_weights(
     let begin = skin_vertex.weight_begin as usize;
     let count = skin_vertex.num_weights as usize;
 
-    for weight in skin.weights.iter().skip(begin).take(count) {
+    let end = begin.checked_add(count).ok_or_else(|| "FBX skin weight range overflow".to_owned())?;
+    if end > skin.weights.len() { return Err("FBX skin weight range is invalid".to_owned()); }
+    for index in begin..end {
+        let weight = &skin.weights[index];
         if used >= 4 {
             break;
         }
