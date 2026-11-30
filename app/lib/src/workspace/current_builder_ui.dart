@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'builder_3d_icon.dart';
 
 class CurrentBuilderCategoryRail extends StatelessWidget {
   const CurrentBuilderCategoryRail({
@@ -76,11 +77,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      item.$1,
-                      size: 22,
-                      color: active ? colors.onPrimary : colors.onSurfaceVariant,
-                    ),
+                    Builder3DIcon(Builder3DIcon.categoryName(item.$2), size: 38, fallback: item.$1, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                     const SizedBox(height: 5),
                     Text(
                       item.$2,
@@ -120,7 +117,7 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      height: 68,
+      height: 74,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: colors.surface.withValues(alpha: 0.96),
@@ -170,18 +167,14 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    item.$1,
-                    size: 21,
-                    color: active ? colors.onPrimary : colors.onSurfaceVariant,
-                  ),
+                  Builder3DIcon(Builder3DIcon.categoryName(item.$2), size: 29, fallback: item.$1, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                   const SizedBox(height: 2),
                   Text(
                     item.$2,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 7.5,
+                      fontSize: 10,
                       fontWeight: FontWeight.w800,
                       color: active ? colors.onPrimary : colors.onSurfaceVariant,
                     ),
@@ -284,7 +277,7 @@ class CurrentBuilderRigRail extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: tablet ? 18 : 16, color: active ? colors.onPrimary : colors.onSurfaceVariant),
+            Builder3DIcon(label == 'IK' || label == 'FK' ? label.toLowerCase() : '', size: tablet ? 27 : 24, fallback: icon, color: active ? colors.onPrimary : colors.onSurfaceVariant),
             const SizedBox(height: 1),
             Text(
               label,
@@ -379,15 +372,7 @@ class _CurrentBuilderViewControlsState extends State<CurrentBuilderViewControls>
                     children: [
                       Transform.rotate(
                         angle: -0.14,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: 0.14),
-                            border: Border.all(color: colors.primary.withValues(alpha: 0.42)),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                        ),
+                        child: const Builder3DIcon('view-cube', size: 40),
                       ),
                       _face(context, 'TOP', Alignment.topCenter, CurrentBuilderViewPreset.top),
                       _face(context, 'FRONT', Alignment.bottomCenter, CurrentBuilderViewPreset.front),
