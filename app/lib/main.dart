@@ -1003,8 +1003,42 @@ class _BuilderPageState extends State<BuilderPage> {
     });
   }
 
+  Future<void> _applyPoseChoice(BuilderAssetChoice choice) async {
+    if (!_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+      setState(()=>_assetError='Load a rigged base character first.');
+      return;
+    }
+    final previous=_selectedAsset;
+    setState(() { _assetLoading=true; _assetError=null; _selectedAsset=choice; _cachedAsset=null; });
+    _workspace.setBusy(true,status:'Applying ${choice.name}');
+    try {
+      final pose=jsonMap(choice.metadata['pose']);
+      if(pose['format']!='freshstl_pose_v1') {
+        throw const FormatException('This preset uses a file-based animation clip. Native clip sampling is not yet supported.');
+      }
+      final rotations=resolvePresetRotations(data:_cloudData,
+        jointNames:_nativeViewport.sceneJointNames(_baseCharacterSceneKey),pose:pose);
+      await _nativeRig.applyPreset(viewport:_nativeViewport,sceneKey:_baseCharacterSceneKey,
+        name:choice.name,rotations:rotations);
+      if(!mounted) return;
+      _workspace.setRigVisible(false);
+      _workspace.setBusy(false,status:'Pose: ${choice.name}');
+      _scheduleLocalAutosave();
+    } catch(error) {
+      if(!mounted) return;
+      setState((){_selectedAsset=previous; _assetError=error.toString();});
+      _workspace.setBusy(false,status:'Pose failed');
+    } finally {
+      if(mounted) setState(()=>_assetLoading=false);
+    }
+  }
+
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
     if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
+    if (choice.asset.type == 'pose' || choice.asset.role == 'pose') {
+      await _applyPoseChoice(choice);
+      return;
+    }
     final selectionKey = choice.selectionKey;
     final existingKey = _nativeSceneKey(choice);
     if (_sceneSelections[existingKey]?.selectionKey == selectionKey && _nativeViewport.hasLoadedScene(existingKey)) {
@@ -1020,7 +1054,7 @@ class _BuilderPageState extends State<BuilderPage> {
     });
     _workspace.setBusy(choice.asset.type != 'pose', status: 'Preparing ${choice.name}');
 
-    if (choice.asset.type == 'pose' || choice.asset.type == 'curve_text') {
+    if (choice.asset.type == 'curve_text') {
       setState(() { _assetLoading = false; _assetError = 'This asset editor is available on FreshSTL.com; desktop support is pending.'; });
       _workspace.setBusy(false, status: 'Use the web Builder for this asset type');
       return;
@@ -1064,6 +1098,9 @@ class _BuilderPageState extends State<BuilderPage> {
       }
       setState(() { _assetLoading = false; _cloudError = null; });
       _sceneSelections[nativeSceneKey] = choice;
+      if (_nativeRig.snapshot?.preset.isNotEmpty == true && _nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+        await _nativeRig.syncViewport(_nativeViewport,_baseCharacterSceneKey);
+      }
       _scheduleLocalAutosave();
 
       if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;

@@ -65,6 +65,10 @@ final class BuilderDesignPersistence {
               'selected_bone': snapshot.selectedBone,
               'selected_effector': snapshot.selectedEffector,
               'hand_open': snapshot.handOpen,
+              'preset_name': snapshot.presetName,
+              'preset': [for(final item in snapshot.preset) <String,dynamic>{
+                'bone':item.bone,'rotation':[item.rotation.x,item.rotation.y,item.rotation.z],
+              }],
               'fk': [
                 for (final item in snapshot.fk)
                   <String, dynamic>{

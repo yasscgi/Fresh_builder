@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fresh_builder_viewport_texture/fresh_builder_viewport_texture.dart';
 
 import '../rust/api/builder.dart';
+import '../rust/api/rig.dart' show BridgeFkRotation;
 
 class NativeViewportController extends ChangeNotifier {
   NativeViewportSession? _session;
@@ -777,6 +778,17 @@ class NativeViewportController extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+  }
+
+  Future<int> applyWebPreset(String sceneKey, List<BridgeFkRotation> rotations) async {
+    final session = _session;
+    if (!ready || _importing || session == null) throw StateError('Load a character before applying a pose.');
+    final matched = await session.applySceneWebPreset(sceneKey: sceneKey, rotations: rotations);
+    await _markTextureFrame();
+    await _refreshJointScreenPoints(sceneKey, depthAware: false);
+    _sceneError = null;
+    if (!_disposed) notifyListeners();
+    return matched;
   }
 
   Future<void> resetScenePose(String sceneKey) async {
