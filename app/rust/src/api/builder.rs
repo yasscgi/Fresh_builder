@@ -553,7 +553,7 @@ impl NativeViewportSession {
             .scenes
             .get(&scene_key)
             .ok_or_else(|| format!("Native scene {scene_key} is not loaded"))?;
-        Ok(scene.joint_names().to_vec())
+        Ok(scene.joint_names().iter().filter(|name| !name.starts_with("__freshstl_bind_")).cloned().collect())
     }
 
     pub fn scene_joint_world_position(
@@ -671,6 +671,7 @@ impl NativeViewportSession {
 
         let mut points = Vec::with_capacity(scene.joint_names().len());
         for (index, bone) in scene.joint_names().iter().enumerate() {
+            if bone.starts_with("__freshstl_bind_") { continue; }
             let world = scene.joint_world_position(index)?;
             let clip = project_clip(view_projection, world);
             let w = clip[3];
