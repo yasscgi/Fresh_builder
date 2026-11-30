@@ -235,11 +235,18 @@ class _BuilderPageState extends State<BuilderPage> {
 
     try {
       _workspace.setBusy(true, status: 'Loading base character');
-      final local = await cache.getOrDownload(choice);
+      void progress(String status) {
+        if (mounted && _workspace.status != status) _workspace.setBusy(true, status: status);
+      }
+      final local = await cache.getOrDownload(choice, onProgress: progress);
+      if (!mounted) return;
+      progress('Opening ${local.sourceFormat.toUpperCase()} model · ${((await local.file.length()) / 1048576).toStringAsFixed(1)} MB');
+      if (!mounted) return;
       await _nativeViewport.upsertLocalScene(
         sceneKey: sceneKey,
         path: local.file.path,
         metersPerUnit: _metersPerUnit(choice),
+        onProgress: progress,
       );
       _sceneSelections[sceneKey] = choice;
       _scheduleLocalAutosave();
@@ -931,7 +938,12 @@ class _BuilderPageState extends State<BuilderPage> {
     }
 
     try {
-      final local = await cache.getOrDownload(choice);
+      void progress(String status) {
+        if (mounted && _selectedAsset?.selectionKey == selectionKey && _workspace.status != status) {
+          _workspace.setBusy(true, status: status);
+        }
+      }
+      final local = await cache.getOrDownload(choice, onProgress: progress);
       if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
       setState(() {
         _cachedAsset = local;
@@ -944,6 +956,7 @@ class _BuilderPageState extends State<BuilderPage> {
         sceneKey: nativeSceneKey,
         path: local.file.path,
         metersPerUnit: _metersPerUnit(choice),
+        onProgress: progress,
       );
       _sceneSelections[nativeSceneKey] = choice;
       _scheduleLocalAutosave();
@@ -2606,7 +2619,7 @@ class BuilderViewport extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([nativeController, rigController]),
+      listenable: Listenable.merge([nativeController, rigController, workspaceController]),
       builder: (context, _) {
         final textureId = nativeController.textureId;
         final rigMode = rigController.mode;
@@ -2662,10 +2675,14 @@ class BuilderViewport extends StatelessWidget {
                     chains: ikChains,
                   ),
                 if (cloudLoading || assetLoading || nativeController.initializing)
-                  const Center(child: IgnorePointer(child: Card(child: Padding(
-                    padding: EdgeInsets.all(18), child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                      SizedBox(height: 12), Text('Loading 3D workspace'),
+                  Center(child: IgnorePointer(child: Card(child: Padding(
+                    padding: const EdgeInsets.all(18), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                      const SizedBox(height: 12),
+                      const Text('Loading 3D workspace'),
+                      const SizedBox(height: 6),
+                      Text(workspaceController.status ?? 'Starting renderer…',
+                        textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
                     ]),
                   )))),
                 if (!cloudLoading && !assetLoading &&
