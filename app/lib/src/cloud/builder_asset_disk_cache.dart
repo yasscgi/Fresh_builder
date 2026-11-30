@@ -44,7 +44,7 @@ final class BuilderAssetDiskCache {
     return _inFlight.putIfAbsent(
       key,
       () => _getOrDownload(choice, onProgress: onProgress).whenComplete(
-        () => _inFlight.remove(key),
+        () { _inFlight.remove(key); },
       ),
     );
   }
