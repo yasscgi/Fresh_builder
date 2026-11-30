@@ -51,19 +51,46 @@ class _FreshBuilderAppState extends State<FreshBuilderApp> {
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF7C3AED),
       brightness: brightness,
-      surface: dark ? const Color(0xFF111427) : const Color(0xFFFFFFFF),
+      surface: dark ? const Color(0xFF181B24) : const Color(0xFFFFFFFF),
+    ).copyWith(
+      primary: dark ? const Color(0xFFB9A3FF) : const Color(0xFF6D28D9),
+      onPrimary: dark ? const Color(0xFF241049) : Colors.white,
+      primaryContainer: dark ? const Color(0xFF39275F) : const Color(0xFFEDE5FF),
+      onPrimaryContainer: dark ? const Color(0xFFE9DFFF) : const Color(0xFF42168A),
+      onSurface: dark ? const Color(0xFFF0F1F5) : const Color(0xFF20232D),
+      onSurfaceVariant: dark ? const Color(0xFFB5BAC9) : const Color(0xFF535B6D),
+      surfaceContainerHighest: dark ? const Color(0xFF292E3B) : const Color(0xFFE9EBF1),
+      outlineVariant: dark ? const Color(0xFF353B49) : const Color(0xFFD9DDE7),
     );
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          dark ? const Color(0xFF090B19) : const Color(0xFFF7F7FB),
-      dividerColor: dark
-          ? const Color(0xFF8B5CF6).withValues(alpha: 0.18)
-          : const Color(0xFF7C3AED).withValues(alpha: 0.12),
+      scaffoldBackgroundColor: dark ? const Color(0xFF101219) : const Color(0xFFF2F4F8),
+      dividerColor: scheme.outlineVariant,
+      fontFamily: 'Segoe UI',
+      visualDensity: VisualDensity.standard,
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8), border: Border.all(color: scheme.outlineVariant)),
+        textStyle: TextStyle(color: scheme.onSurface, fontSize: 12),
+        waitDuration: const Duration(milliseconds: 450),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      ),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        shape: shape, minimumSize: const Size(44, 44),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      )),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        shape: shape, minimumSize: const Size(44, 42),
+      )),
+      snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: shape),
     );
   }
-
 
   Widget _builderPage() => BuilderPage(
     cloudReady: widget.cloudReady,
@@ -1168,7 +1195,8 @@ class _BuilderPageState extends State<BuilderPage> {
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(10),
-            child: Stack(
+            child: Column(children: [
+              Expanded(child: Stack(
               children: [
                 Positioned.fill(
                   child: NativeViewportSurface(
@@ -1290,7 +1318,8 @@ class _BuilderPageState extends State<BuilderPage> {
                   ),
                 Positioned(
                   left: 16,
-                  bottom: _cloudData == null ? 14 : 168,
+                  bottom: 12,
+                  right: 16,
                   child: BuilderViewportStatus(
                     controller: _workspace,
                     nativeController: _nativeViewport,
@@ -1299,25 +1328,23 @@ class _BuilderPageState extends State<BuilderPage> {
                     cacheHit: _cachedAsset?.cacheHit,
                   ),
                 ),
-                if (_cloudData != null)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: CloudAssetDock(
-                      title: _selectedCloudCategory?.name ?? 'Pose',
-                      assets: _visibleAssets,
-                      selectedSelectionKey: _selectedAsset?.selectionKey,
-                      onSelected: _selectAsset,
-                    ),
-                  ),
               ],
-            ),
+            )),
+            if (_cloudData != null) ...[
+              const SizedBox(height: 10),
+              CloudAssetDock(
+                title: _selectedCloudCategory?.name ?? 'Pose',
+                assets: _visibleAssets,
+                selectedSelectionKey: _selectedAsset?.selectionKey,
+                onSelected: _selectAsset,
+              ),
+            ],
+            ]),
           ),
         ),
         if (desktop)
           SizedBox(
-            width: 332,
+            width: 310,
             child: _RigPanel(
               rigController: _nativeRig,
               onModeChanged: (mode) => unawaited(_setRigMode(mode)),
@@ -1356,7 +1383,7 @@ class _BuilderPageState extends State<BuilderPage> {
           child: NativeViewportSurface(
             nativeController: _nativeViewport,
             workspaceController: _workspace,
-            allowDirectOrbit: false,
+            allowDirectOrbit: true,
             child: BuilderViewport(
             nativeController: _nativeViewport,
             rigController: _nativeRig,
@@ -1512,15 +1539,10 @@ class _BuilderPageState extends State<BuilderPage> {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
-    required this.onToggleTheme,
-    required this.cloudReady,
-    required this.selectedProduct,
-    required this.onProductSelected,
-    required this.rigController,
-    required this.onUndo,
-    required this.onRedo,
+    required this.onToggleTheme, required this.cloudReady,
+    required this.selectedProduct, required this.onProductSelected,
+    required this.rigController, required this.onUndo, required this.onRedo,
   });
-
   final VoidCallback onToggleTheme;
   final bool cloudReady;
   final BuilderProductSummary? selectedProduct;
@@ -1534,218 +1556,53 @@ class _TopBar extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: rigController,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) {
-        final desktop = constraints.maxWidth >= 1120;
-        final height = desktop ? 66.0 : 58.0;
-
+      builder: (context, _) => LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 850;
         return Container(
-          height: height,
-          padding: EdgeInsets.symmetric(horizontal: desktop ? 16 : 10),
-          decoration: BoxDecoration(
-            color: colors.surface.withValues(alpha: 0.96),
-            border: Border(
-              bottom: BorderSide(color: Theme.of(context).dividerColor),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.055),
-                blurRadius: 30,
-                offset: const Offset(0, 10),
-              ),
+          height: 60,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: colors.surface,
+            border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor))),
+          child: Row(children: [
+            Container(width: 36, height: 36,
+              decoration: BoxDecoration(color: colors.primaryContainer,
+                borderRadius: BorderRadius.circular(10)),
+              child: Icon(Icons.view_in_ar_rounded, color: colors.onPrimaryContainer, size: 23)),
+            if (wide) ...[
+              const SizedBox(width: 10),
+              const Text('FreshBuilder', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 16),
+              const SizedBox(height: 26, child: VerticalDivider(width: 1)),
+              const SizedBox(width: 16),
             ],
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: desktop ? 230 : 132,
-                child: Row(
-                  children: [
-                    Container(
-                      width: desktop ? 40 : 34,
-                      height: desktop ? 40 : 34,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: colors.primary.withValues(alpha: 0.10),
-                        border: Border.all(
-                          color: colors.primary.withValues(alpha: 0.46),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.primary.withValues(alpha: 0.18),
-                            blurRadius: 18,
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.view_in_ar_rounded,
-                        size: desktop ? 22 : 19,
-                        color: colors.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          RichText(
-                            maxLines: 1,
-                            text: TextSpan(
-                              style: TextStyle(
-                                fontSize: desktop ? 20 : 16,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.6,
-                                color: colors.onSurface,
-                              ),
-                              children: [
-                                const TextSpan(text: 'Fresh'),
-                                TextSpan(
-                                  text: 'STL',
-                                  style: TextStyle(color: colors.primary),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (desktop)
-                            Text(
-                              'POSE · CUSTOMIZE · PRINT',
-                              style: TextStyle(
-                                fontSize: 6.5,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 2.1,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (desktop)
-                Expanded(
-                  child: Center(
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.86),
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(color: Theme.of(context).dividerColor),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _HeaderModeChip(
-                            label: 'Builder',
-                            icon: Icons.view_in_ar_rounded,
-                            active: true,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Product',
-                            icon: Icons.inventory_2_outlined,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Render',
-                            icon: Icons.image_outlined,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Export',
-                            icon: Icons.download_rounded,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else
-                const Spacer(),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _HeaderIconButton(
-                    icon: Icons.undo_rounded,
-                    tooltip: 'Undo',
-                    onPressed: rigController.canUndo ? onUndo : null,
-                  ),
-                  _HeaderIconButton(
-                    icon: Icons.redo_rounded,
-                    tooltip: 'Redo',
-                    onPressed: rigController.canRedo ? onRedo : null,
-                  ),
-                  _HeaderIconButton(
-                    icon: Icons.brightness_6_rounded,
-                    tooltip: 'Theme',
-                    onPressed: onToggleTheme,
-                  ),
-                  if (desktop || constraints.maxWidth >= 430)
-                    CloudProductPickerButton(
-                      cloudReady: cloudReady,
-                      selectedProduct: selectedProduct,
-                      onSelected: onProductSelected,
-                    ),
-                  CloudAccountButton(cloudReady: cloudReady),
-                ],
-              ),
-            ],
-          ),
+            const SizedBox(width: 8),
+            Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(selectedProduct?.name ?? 'Product library', maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                if (wide) Text(selectedProduct == null ? 'Choose a model to customize' : 'Builder workspace',
+                  style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant)),
+              ])),
+            if (wide) ...[
+              OutlinedButton.icon(onPressed: cloudReady
+                ? () => showBuilderLibrary(context, selectedProduct, onProductSelected) : null,
+                icon: const Icon(Icons.grid_view_rounded, size: 17),
+                label: const Text('Library')),
+              const SizedBox(width: 12),
+            ] else CloudProductPickerButton(cloudReady: cloudReady,
+              selectedProduct: selectedProduct, onSelected: onProductSelected),
+            _HeaderIconButton(icon: Icons.undo_rounded, tooltip: 'Undo pose',
+              onPressed: rigController.canUndo ? onUndo : null),
+            _HeaderIconButton(icon: Icons.redo_rounded, tooltip: 'Redo pose',
+              onPressed: rigController.canRedo ? onRedo : null),
+            _HeaderIconButton(icon: Theme.of(context).brightness == Brightness.dark
+              ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              tooltip: 'Switch light / dark theme', onPressed: onToggleTheme),
+            CloudAccountButton(cloudReady: cloudReady),
+          ]),
         );
-        },
-      ),
-    );
-  }
-}
-
-class _HeaderModeChip extends StatelessWidget {
-  const _HeaderModeChip({
-    required this.label,
-    required this.icon,
-    this.active = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      height: 44,
-      constraints: const BoxConstraints(minWidth: 108),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        gradient: active
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  colors.primary.withValues(alpha: 0.92),
-                  colors.primary,
-                ],
-              )
-            : null,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: active ? Colors.white : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w900,
-              color: active ? Colors.white : colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+      }),
     );
   }
 }
@@ -2641,7 +2498,7 @@ class _SegmentRigButton extends StatelessWidget {
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w900,
-            color: selected ? Colors.white : colors.onSurfaceVariant,
+            color: selected ? colors.onPrimary : colors.onSurfaceVariant,
           ),
         ),
       ),
