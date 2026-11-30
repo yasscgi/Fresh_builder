@@ -1107,13 +1107,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _openProduct(BuilderProductSummary product) async {
-    if (_cloudLoading || _assetLoading) return;
-    _autosave.cancel();
-    await _nativeRig.reset();
-    _workspace.cancelPoseGesture();
-    _workspace.setRigVisible(false);
-    await _nativeViewport.clearScenes();
-    _sceneSelections.clear();
+    if (_cloudLoading || _assetLoading || !mounted) return;
     setState(() {
       _selectedProduct = product;
       _cloudLoading = true;
@@ -1127,6 +1121,14 @@ class _BuilderPageState extends State<BuilderPage> {
     });
 
     try {
+      _autosave.cancel();
+      await _nativeRig.reset();
+      if (!mounted) return;
+      _workspace.cancelPoseGesture();
+      _workspace.setRigVisible(false);
+      await _nativeViewport.clearScenes();
+      if (!mounted) return;
+      _sceneSelections.clear();
       final data = await BuilderCloudRepository().loadBuilderData(product.id);
       if (!mounted || _selectedProduct?.id != product.id) return;
       setState(() { _cloudData = data; });
@@ -1749,9 +1751,9 @@ class _RigPanel extends StatelessWidget {
                           ? 'Rig controls'
                           : '${mode.name.toUpperCase()} active',
                       style: TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.3,
                         color: colors.onSurfaceVariant,
                       ),
                     ),
@@ -2613,8 +2615,8 @@ class BuilderViewport extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF090B19)
-                  : const Color(0xFFF7F7FB),
+                  ? const Color(0xFF101219)
+                  : const Color(0xFFF2F4F8),
               border: Border.all(color: Theme.of(context).dividerColor),
               borderRadius: BorderRadius.circular(18),
             ),
@@ -2658,31 +2660,28 @@ class BuilderViewport extends StatelessWidget {
                     sceneKey: rigSceneKey,
                     chains: ikChains,
                   ),
-                if (nativeController.error != null || nativeController.sceneError != null || nativeController.textureError != null)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: IgnorePointer(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.errorContainer.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          nativeController.error ?? nativeController.sceneError ?? nativeController.textureError ?? '',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onErrorContainer,
-                          ),
-                        ),
-                      ),
+                if (cloudLoading || assetLoading || nativeController.initializing)
+                  const Center(child: IgnorePointer(child: Card(child: Padding(
+                    padding: EdgeInsets.all(18), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                      SizedBox(height: 12), Text('Loading 3D workspace'),
+                    ]),
+                  )))),
+                if (!cloudLoading && !assetLoading &&
+                    (cloudError != null || assetError != null || nativeController.error != null ||
+                     nativeController.sceneError != null || nativeController.textureError != null))
+                  Positioned(left: 12, right: 12, top: 8,
+                    child: Material(color: colors.errorContainer, borderRadius: BorderRadius.circular(10),
+                      child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+                        Icon(Icons.error_outline, color: colors.onErrorContainer, size: 19),
+                        const SizedBox(width: 9),
+                        Expanded(child: SelectableText(
+                          cloudError ?? assetError ?? nativeController.error ??
+                          nativeController.sceneError ?? nativeController.textureError ?? '',
+                          maxLines: 4,
+                          style: TextStyle(fontSize: 12, color: colors.onErrorContainer),
+                        )),
+                      ])),
                     ),
                   ),
               ],
@@ -3529,44 +3528,6 @@ class _ViewportPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    final bodyPaint = Paint()
-      ..color = foreground.withValues(alpha: 0.72)
-      ..strokeWidth = math.max(4.0, size.shortestSide * 0.012)
-      ..strokeCap = StrokeCap.round;
-
-    final head = center.translate(0, -130);
-    final neck = center.translate(0, -92);
-    final hips = center.translate(0, 10);
-    final leftHand = center.translate(-88, -42);
-    final rightHand = center.translate(88, -42);
-    final leftFoot = center.translate(-38, 128);
-    final rightFoot = center.translate(38, 128);
-
-    canvas.drawCircle(
-      head,
-      27,
-      Paint()..color = foreground.withValues(alpha: 0.7),
-    );
-    canvas.drawLine(neck, hips, bodyPaint);
-    canvas.drawLine(neck, leftHand, bodyPaint);
-    canvas.drawLine(neck, rightHand, bodyPaint);
-    canvas.drawLine(hips, leftFoot, bodyPaint);
-    canvas.drawLine(hips, rightFoot, bodyPaint);
-
-    if (!showRig) return;
-
-    final rigPaint = Paint()
-      ..color = accent
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
-
-    for (final point in [neck, hips, leftHand, rightHand, leftFoot, rightFoot]) {
-      canvas.drawCircle(point, ik ? 7 : 5, rigPaint);
-    }
-    canvas.drawLine(neck, leftHand, rigPaint);
-    canvas.drawLine(neck, rightHand, rigPaint);
-    canvas.drawLine(hips, leftFoot, rigPaint);
-    canvas.drawLine(hips, rightFoot, rigPaint);
   }
 
   @override
