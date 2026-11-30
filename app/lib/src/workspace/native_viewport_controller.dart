@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -37,6 +38,8 @@ class NativeViewportController extends ChangeNotifier {
       <String, List<NativeSceneTransform>>{};
   final Map<String, NativeSceneTransform> _transformGestureOrigin =
       <String, NativeSceneTransform>{};
+  final Map<String, NativeSceneTransform> _transformTargets = {};
+  final Map<String, NativeSceneTransform> _pendingTransforms = {};
   final Map<String, Future<void>> _transformWriteTail =
       <String, Future<void>>{};
   bool _initializing = false;
@@ -84,7 +87,7 @@ class NativeViewportController extends ChangeNotifier {
         _jointScreenPointsByScene[sceneKey] ?? const <NativeJointScreenPoint>[],
       );
   NativeSceneTransform sceneTransform(String sceneKey) =>
-      _sceneTransforms[sceneKey] ?? const NativeSceneTransform();
+      _transformTargets[sceneKey] ?? _sceneTransforms[sceneKey] ?? const NativeSceneTransform();
   Map<String, NativeSceneTransform> get sceneTransformsSnapshot =>
       Map<String, NativeSceneTransform>.unmodifiable(_sceneTransforms);
 
@@ -293,6 +296,7 @@ class NativeViewportController extends ChangeNotifier {
     if (_disposed || !ready) {
       throw StateError(_error ?? 'Native viewport did not initialize.');
     }
+    await _transformWriteTail[sceneKey];
     _pendingScenes[sceneKey] = (
       path: path,
       metersPerUnit: metersPerUnit.isFinite && metersPerUnit > 0 ? metersPerUnit : 1,
@@ -510,6 +514,9 @@ class NativeViewportController extends ChangeNotifier {
   }
 
   Future<void> removeScene(String sceneKey) async {
+    await _transformWriteTail[sceneKey];
+    _transformTargets.remove(sceneKey);
+    _pendingTransforms.remove(sceneKey);
     _pendingScenes.remove(sceneKey);
     _loadedSceneKeys.remove(sceneKey);
     _jointNamesByScene.remove(sceneKey);
@@ -529,6 +536,9 @@ class NativeViewportController extends ChangeNotifier {
 
   Future<void> clearScenes() async {
     if (_error != null) throw StateError(_error!);
+    await Future.wait(_transformWriteTail.values.toList());
+    _transformTargets.clear();
+    _pendingTransforms.clear();
     _pendingScenes.clear();
     _loadedSceneKeys.clear();
     _jointNamesByScene.clear();
@@ -648,48 +658,69 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
+  /// A single native write/readback can be in flight per asset. New mouse
+  /// samples overwrite the pending target instead of adding to a FIFO.
   Future<void> setSceneTransform({
     required String sceneKey,
     required NativeSceneTransform transform,
   }) {
-    final previous = _transformWriteTail[sceneKey] ?? Future<void>.value();
-    final next = previous.then((_) async {
-      final session = _session;
-      if (session == null || _error != null) return;
+    if (_disposed || !ready || !_loadedSceneKeys.contains(sceneKey)) {
+      return Future<void>.error(StateError('Select a loaded asset first.'));
+    }
+    _transformTargets[sceneKey] = transform;
+    _pendingTransforms[sceneKey] = transform;
+    final active = _transformWriteTail[sceneKey];
+    if (active != null) return active;
+    final done = Completer<void>();
+    _transformWriteTail[sceneKey] = done.future;
+    unawaited(_drainTransforms(sceneKey, done));
+    return done.future;
+  }
 
-      try {
+  Future<void> _drainTransforms(String sceneKey, Completer<void> done) async {
+    try {
+      while (!_disposed && _loadedSceneKeys.contains(sceneKey)) {
+        final transform = _pendingTransforms.remove(sceneKey);
+        if (transform == null) break;
+        final session = _session;
+        if (session == null || _error != null) throw StateError(_error ?? 'Viewport closed.');
         await session.setSceneModelTransform(
           sceneKey: sceneKey,
           transform: BridgeSceneTransform(
-            translation: BridgeVec3(
-              x: transform.tx,
-              y: transform.ty,
-              z: transform.tz,
-            ),
-            rotation: BridgeVec3(
-              x: transform.rx,
-              y: transform.ry,
-              z: transform.rz,
-            ),
+            translation: BridgeVec3(x: transform.tx, y: transform.ty, z: transform.tz),
+            rotation: BridgeVec3(x: transform.rx, y: transform.ry, z: transform.rz),
             scale: transform.scale,
           ),
         );
+        if (_disposed) break;
         _sceneTransforms[sceneKey] = transform;
-        await _markTextureFrame();
-        notifyListeners();
-      } catch (error) {
-        _sceneError = error.toString();
-        notifyListeners();
-        rethrow;
+        // The transform call already submitted a rendered frame.
+        await _markTextureFrame(alreadyRendered: true);
+        if (_textureError != null) throw StateError(_textureError!);
+        _sceneError = null;
+        if (!_disposed) notifyListeners();
       }
-    });
+      _transformTargets.remove(sceneKey);
+      _pendingTransforms.remove(sceneKey);
+      _transformWriteTail.remove(sceneKey);
+      done.complete();
+    } catch (error, stack) {
+      _transformTargets.remove(sceneKey);
+      _pendingTransforms.remove(sceneKey);
+      _transformWriteTail.remove(sceneKey);
+      _sceneError = error.toString();
+      if (!_disposed) notifyListeners();
+      done.completeError(error, stack);
+    }
+  }
 
-    _transformWriteTail[sceneKey] = next;
-    return next.whenComplete(() {
-      if (identical(_transformWriteTail[sceneKey], next)) {
-        _transformWriteTail.remove(sceneKey);
-      }
-    });
+  /// Same perspective projection as Rust (Y-up, 45 degree vertical FOV).
+  /// Local calculation avoids waiting for the renderer lock on every drag.
+  NativeScreenPoint? projectWorldPointLocal({required double x, required double y, required double z}) {
+    final c = _camera;
+    if (c == null || _width <= 0 || _height <= 0) return null;
+    return projectGizmoPoint(x:x,y:y,z:z,yaw:c.yaw,pitch:c.pitch,distance:c.distance,
+      targetX:c.targetX,targetY:c.targetY,targetZ:c.targetZ,width:_width.toDouble(),height:_height.toDouble());
   }
 
   Future<void> setSceneFkRotation({
@@ -893,7 +924,7 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
-  Future<void> _markTextureFrame({bool requireGeometry = false}) async {
+  Future<void> _markTextureFrame({bool requireGeometry = false, bool alreadyRendered = false}) async {
     final session = _session;
     if (session == null || _disposed) return;
     if (_textureId != null) {
@@ -909,13 +940,13 @@ class NativeViewportController extends ChangeNotifier {
     }
     final request = ++_frameRequest;
     try {
-      final frame = await _nativeStep('GPU color readback', session.readViewportFrame());
+      final frame = await _nativeStep('GPU color readback', alreadyRendered ? session.readRenderedViewportFrame() : session.readViewportFrame());
       if (_disposed || request != _frameRequest) return;
       if (frame.width <= 0 || frame.height <= 0 ||
           frame.rgba.length != frame.width * frame.height * 4) {
         throw StateError('Native renderer returned invalid RGBA data');
       }
-      final bytes = Uint8List.fromList(frame.rgba);
+      final bytes = frame.rgba is Uint8List ? frame.rgba as Uint8List : Uint8List.fromList(frame.rgba);
       if (requireGeometry && !frameHasVisibleGeometry(bytes)) {
         throw StateError('Mesh uploaded but GPU returned a uniform background. Try another model or restart the renderer.');
       }
@@ -1061,4 +1092,23 @@ class NativeScreenPoint {
   final double y;
   final double depth;
   final bool visible;
+}
+
+
+@visibleForTesting
+NativeScreenPoint projectGizmoPoint({required double x, required double y, required double z,
+  required double yaw, required double pitch, required double distance,
+  required double targetX, required double targetY, required double targetZ,
+  required double width, required double height}) {
+  final dx=x-targetX,dy=y-targetY,dz=z-targetZ;
+  final sy=math.sin(yaw),cy=math.cos(yaw),sp=math.sin(pitch),cp=math.cos(pitch);
+  final depth=distance-(dx*sy*cp+dy*sp+dz*cy*cp);
+  if (!depth.isFinite || depth<=.01 || width<=0 || height<=0) {
+    return const NativeScreenPoint(x:0,y:0,depth:1,visible:false);
+  }
+  final focal=height/(2*math.tan(math.pi/8));
+  final px=width/2+(cy*dx-sy*dz)*focal/depth;
+  final py=height/2-(-sy*sp*dx+cp*dy-cy*sp*dz)*focal/depth;
+  return NativeScreenPoint(x:px,y:py,depth:depth,
+    visible:px.isFinite && py.isFinite && px>=0 && px<=width && py>=0 && py<=height && depth<=1000);
 }
