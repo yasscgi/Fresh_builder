@@ -221,6 +221,16 @@ struct NativeViewportSessionInner {
     scenes: BTreeMap<String, GpuScene>,
 }
 
+fn runtime_trace(stage: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("FRESHBUILDER_RUNTIME_LOG") {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let _ = writeln!(file, "{}.{:03} Rust: {}", now.as_secs(), now.subsec_millis(), stage);
+        }
+    }
+}
+
 impl NativeViewportSessionInner {
     fn fit_first_scene(&mut self, scene: &RenderScene, gpu_scene: &GpuScene) {
         if !self.scenes.is_empty() { return; }
@@ -449,15 +459,22 @@ impl NativeViewportSession {
                         .count() as u32,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
                 inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             }
             AssetFormat::Fbx => {
+                runtime_trace("FBX decoder entered");
                 let scene = decode_fbx_scene(&path)?;
+                runtime_trace(&format!("FBX decoded: {} vertices, {} joints", scene.vertex_count(), scene.joint_count()));
                 let status = NativeSceneStatus {
                     scene_key: scene_key.clone(),
                     path,
@@ -475,11 +492,16 @@ impl NativeViewportSession {
                         .count() as u32,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
                 inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             },
             AssetFormat::Stl => {
@@ -497,11 +519,16 @@ impl NativeViewportSession {
                     skinned_mesh_count: 0,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
                 inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             },
 
@@ -1130,10 +1157,12 @@ impl NativeViewportSession {
     /// used by the Flutter bridge, independently of native texture registration.
     pub fn read_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
         let inner = self.lock_inner()?;
+        runtime_trace("Color readback entered");
         // Always read the current scene and camera, not a previously cleared target.
         inner.render_frame();
         let (width, height) = inner.renderer.size();
         let rgba = inner.renderer.read_rgba8()?;
+        runtime_trace("Color readback completed");
         Ok(BridgeViewportFrame { width, height, rgba })
     }
 
