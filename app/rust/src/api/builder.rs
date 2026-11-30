@@ -1029,6 +1029,27 @@ impl NativeViewportSession {
         Ok(())
     }
 
+    pub fn apply_scene_web_preset(&self, scene_key: String, rotations: Vec<super::rig::BridgeFkRotation>) -> Result<u32,String> {
+        let mut inner = self.lock_inner()?;
+        let rotations: Vec<_> = rotations.into_iter().map(|r| (r.bone,[r.rotation.x,r.rotation.y,r.rotation.z])).collect();
+        let matched = {
+            let NativeViewportSessionInner { renderer, scenes, .. } = &mut *inner;
+            let scene = scenes.get_mut(&scene_key).ok_or_else(|| "Base character is not loaded".to_owned())?;
+            if !rotations.is_empty() && !rotations.iter().any(|(name,_)| scene.joint_index(name).is_some()) {
+                return Err("Preset does not match the character rig".into());
+            }
+            let matched = renderer.apply_scene_web_preset(scene,&rotations)?;
+            for (key, accessory) in scenes.iter_mut() {
+                if *key != scene_key && accessory.joint_count > 0 {
+                    renderer.apply_scene_web_preset(accessory,&rotations)?;
+                }
+            }
+            matched
+        };
+        inner.render_frame();
+        Ok(matched as u32)
+    }
+
     pub fn set_scene_fk_rotation(
         &self,
         scene_key: String,

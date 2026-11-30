@@ -104,6 +104,12 @@ impl ViewportRenderer {
         )
     }
 
+    pub fn apply_scene_web_preset(&self, scene: &mut GpuScene, rotations: &[(String,[f32;3])]) -> Result<usize,String> {
+        let matched = scene.skeleton_pose.apply_web_preset(rotations)?;
+        scene.upload_current_palette(&self.context.queue)?;
+        Ok(matched)
+    }
+
     pub fn set_scene_material_color(&self, scene: &mut GpuScene, name: &str, color: Option<u32>) -> Result<(), String> {
         scene.set_material_color(&self.context.queue, name, color)
     }

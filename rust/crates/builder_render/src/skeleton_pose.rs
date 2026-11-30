@@ -11,6 +11,7 @@ pub struct SkeletonPose {
     inverse_bind: Vec<Mat4>,
     rest_local: Vec<Mat4>,
     current_local: Vec<Mat4>,
+    preset_local: Option<Vec<Mat4>>,
 }
 
 impl SkeletonPose {
@@ -44,6 +45,7 @@ impl SkeletonPose {
                 .iter()
                 .map(|joint| joint.local_matrix)
                 .collect(),
+            preset_local: None,
             current_local: skeleton
                 .joints
                 .iter()
@@ -158,8 +160,7 @@ impl SkeletonPose {
         joint_index: usize,
         delta: Mat4,
     ) -> Result<(), String> {
-        let rest = self
-            .rest_local
+        let rest = self.preset_local.as_ref().unwrap_or(&self.rest_local)
             .get(joint_index)
             .copied()
             .ok_or_else(|| format!("Joint index {joint_index} is out of range"))?;
@@ -216,8 +217,26 @@ impl SkeletonPose {
     }
 
     pub fn reset_to_rest(&mut self) {
+        self.preset_local = None;
         self.current_local.clone_from(&self.rest_local);
     }
+
+    /// FreshSTL web preset uses additive XYZ Euler angles on imported rest
+    /// rotations. Preserve the authored bone translations and column scales.
+    pub fn apply_web_preset(&mut self, rotations: &[(String, [f32;3])]) -> Result<usize,String> {
+        let mut next = self.rest_local.clone();
+        let mut matched = 0;
+        for (name, delta) in rotations {
+            if !delta.iter().all(|v| v.is_finite()) { return Err("Non-finite preset rotation".into()); }
+            let Some(i) = self.joint_index(name) else { continue; };
+            next[i] = additive_xyz(self.rest_local[i], *delta)?;
+            matched += 1;
+        }
+        self.current_local.clone_from(&next);
+        self.preset_local = if rotations.is_empty() { None } else { Some(next) };
+        Ok(matched)
+    }
+
 
     pub fn global_matrices(&self) -> Result<Vec<Mat4>, String> {
         global_matrices(&self.parents, &self.current_local)
@@ -246,6 +265,29 @@ impl SkeletonPose {
     }
 }
 
+
+fn additive_xyz(rest: Mat4, delta: [f32;3]) -> Result<Mat4,String> {
+    if delta == [0.0;3] { return Ok(rest); }
+    let mut scale = [0.0;3];
+    let mut m = rest;
+    for col in 0..3 {
+        scale[col] = (0..3).map(|row| rest[col][row]*rest[col][row]).sum::<f32>().sqrt();
+        if !scale[col].is_finite() || scale[col] < 1e-8 { return Err("Collapsed preset bone scale".into()); }
+        for row in 0..3 { m[col][row] /= scale[col]; }
+    }
+    // Match THREE.Euler XYZ extraction and Rx * Ry * Rz composition.
+    let y = m[2][0].clamp(-1.0,1.0).asin();
+    let (x,z) = if m[2][0].abs() < 0.9999999 {
+        ((-m[2][1]).atan2(m[2][2]),(-m[1][0]).atan2(m[0][0]))
+    } else { (m[1][2].atan2(m[1][1]),0.0) };
+    let rx = euler_xyz_matrix(x+delta[0],0.0,0.0);
+    let ry = euler_xyz_matrix(0.0,y+delta[1],0.0);
+    let rz = euler_xyz_matrix(0.0,0.0,z+delta[2]);
+    let mut result = mat4_mul(rx,mat4_mul(ry,rz));
+    for col in 0..3 { for row in 0..3 { result[col][row] *= scale[col]; } }
+    result[3] = rest[3];
+    Ok(result)
+}
 
 fn normalize_joint_name(value: &str) -> String {
     value
@@ -658,6 +700,23 @@ mod tests {
             blend_skin_matrices(&palette, [0, 0, 0, 0], [0.0; 4]),
             identity_matrix(),
         );
+    }
+
+    #[test]
+    fn web_preset_preserves_translation_and_custom_fk_uses_preset_base() {
+        let mut rest = identity_matrix();
+        rest[3] = [1.0,2.0,3.0,1.0];
+        let skeleton = RenderSkeleton { joints: vec![crate::RenderJoint {
+            name:"Arm".into(),parent:None,inverse_bind_matrix:identity_matrix(),local_matrix:rest,
+        }] };
+        let mut p = SkeletonPose::from_skeleton(&skeleton).unwrap();
+        assert_eq!(p.apply_web_preset(&[("Arm".into(),[0.3,0.0,0.0])]).unwrap(),1);
+        let expected = p.current_local[0];
+        assert_eq!(expected[3],rest[3]);
+        p.set_local_delta_matrix(0,identity_matrix()).unwrap();
+        assert_eq!(p.current_local[0],expected);
+        p.apply_web_preset(&[]).unwrap();
+        assert_eq!(p.current_local[0],rest);
     }
 
     #[test]
