@@ -420,7 +420,7 @@ class NativeViewportController extends ChangeNotifier {
 
   Future<void> _refreshJointScreenPoints(
     String sceneKey, {
-    bool depthAware = true,
+    bool depthAware = false,
   }) async {
     final session = _session;
     if (session == null || !_loadedSceneKeys.contains(sceneKey)) return;
@@ -432,6 +432,8 @@ class NativeViewportController extends ChangeNotifier {
           .map(
             (value) => NativeJointScreenPoint(
               bone: value.bone,
+              parent: value.parent,
+              worldX: value.world.x, worldY: value.world.y, worldZ: value.world.z,
               x: value.x.toDouble(),
               y: value.y.toDouble(),
               depth: value.depth.toDouble(),
@@ -1031,6 +1033,8 @@ class NativeViewportController extends ChangeNotifier {
 class NativeJointScreenPoint {
   const NativeJointScreenPoint({
     required this.bone,
+    this.parent,
+    this.worldX = 0, this.worldY = 0, this.worldZ = 0,
     required this.x,
     required this.y,
     required this.depth,
@@ -1038,6 +1042,8 @@ class NativeJointScreenPoint {
   });
 
   final String bone;
+  final String? parent;
+  final double worldX, worldY, worldZ;
   final double x;
   final double y;
   final double depth;
