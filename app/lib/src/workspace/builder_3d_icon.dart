@@ -430,7 +430,7 @@ class Builder3DIcon extends StatelessWidget {
     final column = index % 6;
     final row = index ~/ 6;
     return ExcludeSemantics(
-      child: SizedBox(width: size, height: size, child: ClipRect(
+      child: Center(widthFactor:1,heightFactor:1,child: SizedBox(width: size, height: size, child: ClipRect(
         child: OverflowBox(
           alignment: Alignment(-1 + 2 * column / 5, -1 + 2 * row / 3),
           minWidth: size * 6, maxWidth: size * 6,
@@ -440,7 +440,7 @@ class Builder3DIcon extends StatelessWidget {
             excludeFromSemantics: true, gaplessPlayback: true,
             errorBuilder: (_, __, ___) => const SizedBox.shrink()),
         ),
-      )),
+      ))),
     );
   }
 }

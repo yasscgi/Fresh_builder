@@ -1003,6 +1003,12 @@ class _BuilderPageState extends State<BuilderPage> {
         .toList(growable: false);
   }
 
+  void _openPoseCategory() {
+    final categories = _cloudNavigationCategories;
+    final index = categories.indexWhere((category) => category.type.toLowerCase() == 'pose' || category.slug.toLowerCase().contains('pose'));
+    if (index >= 0) _selectCategory(index);
+  }
+
   void _selectCategory(int index) {
     if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
     setState(() {
@@ -1551,6 +1557,7 @@ class _BuilderPageState extends State<BuilderPage> {
                 jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
               ),
               boneConstraints: resolveRigBoneConstraints(data: _cloudData),
+              onOpenPoses: _openPoseCategory,
               onOpenHand: () => unawaited(_setHandOpen(true)),
               onCloseHand: () => unawaited(_setHandOpen(false)),
               onSaveDesign: () => unawaited(_saveCurrentDesign()),
@@ -1865,6 +1872,7 @@ class _RigPanel extends StatelessWidget {
     required this.sceneKey,
     required this.ikChains,
     required this.boneConstraints,
+    required this.onOpenPoses,
     required this.onOpenHand,
     required this.onCloseHand,
     required this.onSaveDesign,
@@ -1888,6 +1896,7 @@ class _RigPanel extends StatelessWidget {
   final String sceneKey;
   final List<IkChainBinding> ikChains;
   final Map<String, RigBoneConstraintBinding> boneConstraints;
+  final VoidCallback onOpenPoses;
   final VoidCallback onOpenHand;
   final VoidCallback onCloseHand;
   final VoidCallback onSaveDesign;
@@ -1902,26 +1911,16 @@ class _RigPanel extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: 0.985),
-        border: Border(
-          left: BorderSide(color: Theme.of(context).dividerColor),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 42,
-            offset: const Offset(-14, 0),
-          ),
-        ],
+        color: colors.surfaceContainerLowest,
       ),
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(10,10,12,12),
         children: [
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(20),
+              gradient: LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:Theme.of(context).brightness==Brightness.light ? const [Color(0xffffffff),Color(0xfff7f6ff)] : [colors.surface,colors.surfaceContainerLowest]),
+              borderRadius: BorderRadius.circular(21),
               border: Border.all(
                 color: colors.primary.withValues(alpha: 0.18),
               ),
@@ -1942,18 +1941,18 @@ class _RigPanel extends StatelessWidget {
                     const Text(
                       'Pose & Rig',
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 19,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       mode == BridgeRigMode.none
-                          ? 'Rig controls'
+                          ? (jointNames.isEmpty ? 'CHECKING RIG' : '● RIG READY')
                           : '${mode.name.toUpperCase()} active',
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: 0.3,
                         color: colors.onSurfaceVariant,
                       ),
@@ -1962,9 +1961,9 @@ class _RigPanel extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest.withValues(alpha: 0.38),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Theme.of(context).dividerColor),
+                        color: Theme.of(context).brightness==Brightness.light ? const Color(0xfff5f3ff) : colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(15),
+                        border: Border.all(color: colors.primary.withValues(alpha:.12)),
                       ),
                       child: Row(
                         children: [
@@ -1993,32 +1992,28 @@ class _RigPanel extends StatelessWidget {
                     const SizedBox(height: 12),
                     InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () {},
+                      onTap: onOpenPoses,
                       child: Container(
-                        constraints: const BoxConstraints(minHeight: 52),
+                        constraints: const BoxConstraints(minHeight: 62),
                         padding: const EdgeInsets.all(7),
                         decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest.withValues(alpha: 0.24),
+                          color: colors.surface,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: Theme.of(context).dividerColor),
                         ),
                         child: Row(
                           children: [
                             Container(
-                              width: 38,
-                              height: 38,
+                              width: 44,
+                              height: 44,
                               decoration: BoxDecoration(
                                 color: colors.primary.withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(9),
                               ),
-                              child: Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 17,
-                                color: colors.primary,
-                              ),
+                              child: const Center(child: Builder3DIcon('poses',size:32)),
                             ),
                             const SizedBox(width: 9),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -2032,8 +2027,9 @@ class _RigPanel extends StatelessWidget {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Default',
-                                    style: TextStyle(
+                                    rigController.snapshot?.presetName ?? 'Default',
+                                    maxLines:1,overflow:TextOverflow.ellipsis,
+                                    style: const TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w900,
                                     ),
@@ -2682,10 +2678,11 @@ class _SegmentRigButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        height: 36,
+        height: 40,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? colors.primary : Colors.transparent,
+          gradient: selected ? const LinearGradient(colors:[Color(0xff7c3aed),Color(0xff8b5cf6)]) : null,
+          color: selected ? null : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
           boxShadow: selected
               ? [
@@ -2699,7 +2696,7 @@ class _SegmentRigButton extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: FontWeight.w900,
             color: selected ? colors.onPrimary : colors.onSurfaceVariant,
           ),
@@ -2728,11 +2725,11 @@ class _HandStateButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        constraints: const BoxConstraints(minHeight: 58),
+        constraints: const BoxConstraints(minHeight: 76),
         decoration: BoxDecoration(
           color: selected
               ? colors.primary.withValues(alpha: 0.16)
-              : colors.surfaceContainerHighest.withValues(alpha: 0.20),
+              : colors.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected
@@ -2743,18 +2740,12 @@ class _HandStateButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              label == 'Open'
-                  ? Icons.pan_tool_alt_rounded
-                  : Icons.back_hand_outlined,
-              size: 19,
-              color: selected ? colors.primary : colors.onSurfaceVariant,
-            ),
+            const Builder3DIcon('pan',size:29),
             const SizedBox(height: 4),
             Text(
               label,
               style: TextStyle(
-                fontSize: 9,
+                fontSize: 11,
                 fontWeight: FontWeight.w900,
                 color: selected ? colors.primary : colors.onSurfaceVariant,
               ),

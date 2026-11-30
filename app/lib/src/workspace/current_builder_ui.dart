@@ -318,9 +318,10 @@ class CurrentBuilderViewControls extends StatelessWidget {
     return IgnorePointer(ignoring: disabled, child: Opacity(
       opacity: disabled ? .45 : 1,
       child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(color: colors.surface.withValues(alpha: .94),
-          borderRadius: BorderRadius.circular(14), border: Border.all(color: colors.outlineVariant)),
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(color: colors.surface.withValues(alpha: .96),
+          borderRadius: BorderRadius.circular(20), border: Border.all(color: colors.primary.withValues(alpha:.14)),
+          boxShadow:[BoxShadow(color:const Color(0xff4c1d95).withValues(alpha:.10),blurRadius:16,offset:const Offset(0,5))]),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Semantics(label: 'Camera cube. Drag to orbit; tap a face to snap.',
             child: Tooltip(message: 'Drag to orbit · click a face',
@@ -333,7 +334,11 @@ class CurrentBuilderViewControls extends StatelessWidget {
                     if (face.path.contains(details.localPosition)) { onView(face.preset); return; }
                   }
                 },
-                child: CustomPaint(size: const Size(76,76), painter: _OrientationCubePainter(faces, colors)),
+                child: DecoratedBox(decoration:BoxDecoration(
+                  borderRadius:BorderRadius.circular(13),
+                  gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:Theme.of(context).brightness==Brightness.light?const [Color(0xffffffff),Color(0xfff5f3ff)]:[colors.surfaceContainerHigh,colors.surface]),
+                  border:Border.all(color:colors.primary.withValues(alpha:.12))),
+                  child:CustomPaint(size: const Size(76,76), painter: _OrientationCubePainter(faces, colors))),
               ),
             )),
           const SizedBox(height: 4),
@@ -357,9 +362,11 @@ class CurrentBuilderViewControls extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Tooltip(message: label, child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(8),
       child: Container(width: 36, height: 36, decoration: BoxDecoration(
-        color: active ? colors.primaryContainer : colors.surfaceContainerHighest.withValues(alpha: .4),
-        borderRadius: BorderRadius.circular(8)),
-        child: Builder3DIcon(name, size: 29))));
+        color: active ? colors.primaryContainer : colors.surface,
+        border:Border.all(color:colors.primary.withValues(alpha:active ? .65 : .12)),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow:[BoxShadow(color:colors.primary.withValues(alpha:.07),blurRadius:7,offset:const Offset(0,2))]),
+        child: Center(child:Builder3DIcon(name, size: 28)))));
   }
 }
 
@@ -414,14 +421,16 @@ class _OrientationCubePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     for (final face in faces) {
       final active = face.depth > .97;
-      canvas.drawPath(face.path, Paint()..color=(active ? colors.primary : colors.primaryContainer));
-      canvas.drawPath(face.path, Paint()..style=PaintingStyle.stroke..strokeWidth=1..color=colors.outline);
+      final light = colors.brightness == Brightness.light;
+      final faceColor = active ? const Color(0xff7c3aed) : light ? Color.lerp(const Color(0xffede9fe),Colors.white,face.depth)! : colors.primaryContainer;
+      canvas.drawPath(face.path, Paint()..color=faceColor);
+      canvas.drawPath(face.path, Paint()..style=PaintingStyle.stroke..strokeWidth=1.2..color=active?const Color(0xff6d28d9):colors.primary.withValues(alpha:.38));
       if (face.depth < .26) continue;
       canvas.save();
       canvas.clipPath(face.path);
       final text = TextPainter(text: TextSpan(text: face.preset.name.toUpperCase(),
         style: TextStyle(color: active ? colors.onPrimary : colors.onPrimaryContainer,
-          fontSize: 8, fontWeight: FontWeight.w800)),textDirection: TextDirection.ltr)..layout();
+          fontSize: 9, fontWeight: FontWeight.w800)),textDirection: TextDirection.ltr)..layout();
       text.paint(canvas, face.center-Offset(text.width/2,text.height/2));
       canvas.restore();
     }
