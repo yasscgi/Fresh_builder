@@ -236,7 +236,10 @@ class _BuilderPageState extends State<BuilderPage> {
     try {
       _workspace.setBusy(true, status: 'Loading base character');
       void progress(String status) {
-        if (mounted && _workspace.status != status) _workspace.setBusy(true, status: status);
+        if (mounted && _workspace.status != status) {
+          NativeViewportController.traceLoadStage(status);
+          _workspace.setBusy(true, status: status);
+        }
       }
       final local = await cache.getOrDownload(choice, onProgress: progress);
       if (!mounted) return;
@@ -255,10 +258,12 @@ class _BuilderPageState extends State<BuilderPage> {
       _sceneSelections[sceneKey] = choice;
       setState(() { _selectedAsset = choice; _cachedAsset = local; _cloudError = null; });
       _scheduleLocalAutosave();
+      NativeViewportController.traceLoadStage('Base model rendered');
       _workspace.setBusy(false, status: 'Base model rendered');
     } catch (error) {
       if (!mounted) return;
       setState(() => _cloudError = 'Base model load failed: $error');
+      NativeViewportController.traceLoadStage('Base model load failed');
       _workspace.setBusy(false, status: 'Base model load failed');
     }
   }
