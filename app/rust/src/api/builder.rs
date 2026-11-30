@@ -203,6 +203,13 @@ pub struct BridgeSceneTransform {
     pub scale: f32,
 }
 
+#[derive(Clone, Debug)]
+pub struct BridgeViewportFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 #[frb(opaque)]
 pub struct NativeViewportSession {
     inner: Mutex<NativeViewportSessionInner>,
@@ -215,6 +222,12 @@ struct NativeViewportSessionInner {
 }
 
 impl NativeViewportSessionInner {
+    fn fit_first_scene(&mut self, scene: &RenderScene) {
+        if !self.scenes.is_empty() { return; }
+        let (w, h) = self.renderer.size();
+        fit_camera_to_geometry(&mut self.camera, scene, w as f32 / h.max(1) as f32);
+    }
+
     fn render_frame(&self) {
         let (width, height) = self.renderer.size();
         let aspect = width as f32 / height.max(1) as f32;
@@ -433,6 +446,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                inner.fit_first_scene(&scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -458,6 +472,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                inner.fit_first_scene(&scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -479,6 +494,7 @@ impl NativeViewportSession {
 
                 let mut inner = self.lock_inner()?;
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                inner.fit_first_scene(&scene);
                 inner.scenes.insert(scene_key, gpu_scene);
                 inner.render_frame();
                 Ok(status)
@@ -1105,6 +1121,15 @@ impl NativeViewportSession {
         Ok(())
     }
 
+    /// Transfers the actual GPU-rendered image through the same Rust library
+    /// used by the Flutter bridge, independently of native texture registration.
+    pub fn read_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
+        let inner = self.lock_inner()?;
+        let (width, height) = inner.renderer.size();
+        let rgba = inner.renderer.read_rgba8()?;
+        Ok(BridgeViewportFrame { width, height, rgba })
+    }
+
     pub fn publish_frame(&self) -> Result<(), String> {
         let inner = self.lock_inner()?;
         inner.publish_frame()
@@ -1181,6 +1206,45 @@ impl NativeViewportSession {
 }
 
 
+
+fn fit_camera_to_geometry(camera: &mut ViewportCamera, scene: &RenderScene, aspect: f32) {
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for vertex in scene.meshes.iter().flat_map(|mesh| mesh.vertices.iter()) {
+        if !vertex.position.iter().all(|v| v.is_finite()) { continue; }
+        for axis in 0..3 {
+            low[axis] = low[axis].min(vertex.position[axis]);
+            high[axis] = high[axis].max(vertex.position[axis]);
+        }
+    }
+    if !low.iter().all(|v| v.is_finite()) { return; }
+    let center = std::array::from_fn(|axis| low[axis] * 0.5 + high[axis] * 0.5);
+    let half: [f32; 3] = std::array::from_fn(|axis| (high[axis] - low[axis]) * 0.5);
+    let radius = half.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !radius.is_finite() { return; }
+    let vertical = (45.0_f32.to_radians() * 0.5).tan();
+    let horizontal = vertical * aspect.max(0.01);
+    let angle = vertical.min(horizontal).atan();
+    camera.target = center;
+    camera.distance = (radius.max(0.001) / angle.sin() * 1.18).clamp(0.05, 500.0);
+}
+
+#[cfg(test)]
+#[test]
+fn fit_camera_centers_small_offset_model() {
+    let mut camera = ViewportCamera::default();
+    let mut scene = RenderScene::default();
+    scene.meshes.push(builder_render::RenderMesh {
+        vertices: vec![
+            builder_render::RenderVertex { position: [1.0, 2.0, 3.0], ..Default::default() },
+            builder_render::RenderVertex { position: [1.1, 2.2, 3.1], ..Default::default() },
+        ],
+        ..Default::default()
+    });
+    fit_camera_to_geometry(&mut camera, &scene, 1.0);
+    assert!((camera.target[1] - 2.1).abs() < 0.0001);
+    assert!(camera.distance > 0.1 && camera.distance < 1.0);
+}
 
 fn joint_is_depth_visible(
     depth: &[f32],
