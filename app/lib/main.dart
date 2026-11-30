@@ -9,6 +9,7 @@ import 'src/cloud/builder_cloud_models.dart';
 import 'src/cloud/builder_cloud_repository.dart';
 import 'src/cloud/builder_product_repository.dart';
 import 'src/cloud/cloud_account_button.dart';
+import 'src/cloud/freshstl_login_gate.dart';
 import 'src/cloud/cloud_asset_dock.dart';
 import 'src/cloud/cloud_product_picker_button.dart';
 import 'src/cloud/supabase_bootstrap.dart';
@@ -64,6 +65,13 @@ class _FreshBuilderAppState extends State<FreshBuilderApp> {
   }
 
 
+  Widget _builderPage() => BuilderPage(
+    cloudReady: widget.cloudReady,
+    onToggleTheme: () => setState(() {
+      _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    }),
+  );
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -72,13 +80,9 @@ class _FreshBuilderAppState extends State<FreshBuilderApp> {
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
-      home: BuilderPage(
-        cloudReady: widget.cloudReady,
-        onToggleTheme: () => setState(() {
-          _themeMode =
-              _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-        }),
-      ),
+      home: widget.cloudReady
+          ? FreshStlLoginGate(builder: (_) => _builderPage())
+          : _builderPage(),
     );
   }
 }
