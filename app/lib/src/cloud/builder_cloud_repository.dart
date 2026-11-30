@@ -10,6 +10,9 @@ final class BuilderCloudRepository {
   final SupabaseClient _client;
 
   Future<BuilderCloudData> loadBuilderData(String productId) async {
+    if (!await hasProductAccess(productId)) {
+      throw StateError('This account cannot open this Builder product.');
+    }
     final results = await Future.wait<Object?>([
       _loadConfig(productId),
       _loadCategories(productId),
@@ -43,7 +46,7 @@ final class BuilderCloudRepository {
 
   Future<bool> hasProductAccess(String productId) async {
     final result = await _client.rpc(
-      'user_has_product_access',
+      'user_has_builder_preview_access',
       params: {'p_product_id': productId},
     );
     return result == true;
