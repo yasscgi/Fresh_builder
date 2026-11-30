@@ -1237,6 +1237,29 @@ impl NativeViewportSession {
         Ok(inner.camera.into())
     }
 
+    pub fn pan_camera(&self, delta_x: f32, delta_y: f32) -> Result<BridgeCameraState, String> {
+        let mut inner = self.lock_inner()?;
+        let (_, height) = inner.renderer.size();
+        let d = inner.camera.screen_drag_world_delta(inner.camera.target, delta_x, delta_y, height as f32);
+        for axis in 0..3 { inner.camera.target[axis] -= d[axis]; }
+        inner.render_frame();
+        Ok(inner.camera.into())
+    }
+
+    pub fn frame_all_models(&self) -> Result<BridgeCameraState, String> {
+        let mut inner = self.lock_inner()?;
+        let mut merged = RenderScene::default();
+        for scene in inner.scenes.values() {
+            merged.meshes.extend(scene.baked_current_scene()?.meshes);
+        }
+        if !merged.is_empty() {
+            let (w, h) = inner.renderer.size();
+            fit_camera_to_geometry(&mut inner.camera, &merged, w as f32 / h.max(1) as f32);
+        }
+        inner.render_frame();
+        Ok(inner.camera.into())
+    }
+
     pub fn camera_state(&self) -> Result<BridgeCameraState, String> {
         let inner = self.lock_inner()?;
         Ok(inner.camera.into())
