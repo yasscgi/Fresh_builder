@@ -1214,6 +1214,15 @@ impl NativeViewportSession {
         Ok(BridgeViewportFrame { width, height, rgba })
     }
 
+    /// The transform call has already rendered; copy that frame without
+    /// submitting the same draw a second time for each pointer update.
+    pub fn read_rendered_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
+        let inner = self.lock_inner()?;
+        let (width, height) = inner.renderer.size();
+        let rgba = inner.renderer.read_rgba8()?;
+        Ok(BridgeViewportFrame { width, height, rgba })
+    }
+
     pub fn publish_frame(&self) -> Result<(), String> {
         let inner = self.lock_inner()?;
         inner.publish_frame()
