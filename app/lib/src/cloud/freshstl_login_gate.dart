@@ -127,8 +127,10 @@ class _FreshStlLoginGateState extends State<FreshStlLoginGate> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 430),
+                  constraints: const BoxConstraints(maxWidth: 460),
                   child: Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
                     child: Padding(
                       padding: const EdgeInsets.all(32),
                       child: AutofillGroup(
@@ -137,8 +139,9 @@ class _FreshStlLoginGateState extends State<FreshStlLoginGate> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Icon(Icons.view_in_ar_rounded, size: 48,
-                                color: Theme.of(context).colorScheme.primary),
+                              Center(child: Container(width: 64, height: 64,
+                                decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
+                                child: Icon(Icons.view_in_ar_rounded, size: 36, color: Theme.of(context).colorScheme.onPrimaryContainer))),
                               const SizedBox(height: 20),
                               Text('FreshBuilder', textAlign: TextAlign.center,
                                 style: Theme.of(context).textTheme.headlineMedium),
