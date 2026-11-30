@@ -545,6 +545,9 @@ class _BuilderPageState extends State<BuilderPage> {
         });
       }
       _workspace.setRigVisible(_nativeRig.mode != BridgeRigMode.none);
+    if(mode!=BridgeRigMode.none && _nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+      await _nativeViewport.refreshJointScreenPoints(_baseCharacterSceneKey);
+    }
       _workspace.setBusy(
         false,
         status: 'Design v5 restored · ${_sceneSelections.length} scenes',
@@ -2915,6 +2918,7 @@ class _RigIkOverlay extends StatefulWidget {
 
 class _RigIkOverlayState extends State<_RigIkOverlay> {
   IkChainBinding? _activeChain;
+  bool _dragPole = false;
   ({double x, double y, double z})? _target;
   ({double x, double y, double z})? _pole;
   double _pendingDx = 0;
@@ -2922,7 +2926,9 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
   Future<void>? _dragFlush;
   Future<void>? _startFuture;
 
-  void _beginDrag(IkChainBinding chain) {
+  void _beginDrag(IkChainBinding chain, {bool pole = false}) {
+    if (_activeChain != null || widget.workspaceController.navigationLocked) return;
+    _dragPole = pole;
     final future = _startDrag(chain);
     _startFuture = future;
     unawaited(
@@ -2957,7 +2963,9 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
     );
 
     if (!mounted || upper == null || lower == null || end == null) {
-      await _cancelDrag();
+      await widget.rigController.cancelGesture(viewport:widget.nativeController,sceneKey:widget.sceneKey);
+      widget.workspaceController.cancelPoseGesture();
+      _activeChain=null;
       return;
     }
 
@@ -2972,6 +2980,14 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       y: upper.y + direction.$2 * reach,
       z: upper.z + direction.$3 * reach,
     );
+    for(final saved in widget.rigController.snapshot?.ik ?? const <BridgeIkTarget>[]) {
+      if(saved.effector==chain.effector) {
+        _target=(x:saved.target.x,y:saved.target.y,z:saved.target.z);
+        _pole=(x:saved.pole.x,y:saved.pole.y,z:saved.pole.z);
+        break;
+      }
+    }
+    if(mounted) setState(() {});
     _ensureDragFlush();
   }
 
@@ -3030,20 +3046,17 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _pendingDy = 0;
 
       final worldDelta =
-          await widget.nativeController.sceneJointScreenDragDelta(
-        sceneKey: widget.sceneKey,
-        bone: chain.end,
-        deltaX: dx,
-        deltaY: dy,
+          await widget.nativeController.screenDragWorldDeltaAt(
+        x: _dragPole?pole.x:target.x,y:_dragPole?pole.y:target.y,z:_dragPole?pole.z:target.z,
+        deltaX:dx,deltaY:dy,
       );
       if (worldDelta == null || _activeChain != chain) continue;
 
-      final nextTarget = (
-        x: target.x + worldDelta.x,
-        y: target.y + worldDelta.y,
-        z: target.z + worldDelta.z,
-      );
+      final nextTarget = _dragPole ? target : (x:target.x+worldDelta.x,y:target.y+worldDelta.y,z:target.z+worldDelta.z);
+      final nextPole = _dragPole ? (x:pole.x+worldDelta.x,y:pole.y+worldDelta.y,z:pole.z+worldDelta.z) : pole;
       _target = nextTarget;
+      _pole = nextPole;
+      if(mounted) setState(() {});
 
       widget.rigController.updateIkTarget(
         viewport: widget.nativeController,
@@ -3055,9 +3068,9 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
         targetX: nextTarget.x,
         targetY: nextTarget.y,
         targetZ: nextTarget.z,
-        poleX: pole.x,
-        poleY: pole.y,
-        poleZ: pole.z,
+        poleX: nextPole.x,
+        poleY: nextPole.y,
+        poleZ: nextPole.z,
       );
     }
   }
@@ -3075,6 +3088,7 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _activeChain = null;
       _target = null;
       _pole = null;
+      if(mounted) setState(() {});
       _pendingDx = 0;
       _pendingDy = 0;
     }
@@ -3095,6 +3109,7 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _activeChain = null;
       _target = null;
       _pole = null;
+      if(mounted) setState(() {});
     }
   }
 
@@ -3132,28 +3147,58 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
         final scaleY =
             constraints.maxHeight / widget.nativeController.physicalHeight;
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final chain in widget.chains)
-              if (byBone[chain.end] != null)
-                _IkEffectorHandle(
-                  label: chain.effector,
-                  x: byBone[chain.end]!.x * scaleX,
-                  y: byBone[chain.end]!.y * scaleY,
-                  selected:
-                      widget.rigController.selectedEffector == chain.effector,
-                  accent: colors.primary,
-                  onTap: () => unawaited(
-                    widget.rigController.selectEffector(chain.effector),
-                  ),
-                  onPanStart: () => _beginDrag(chain),
-                  onPanUpdate: (delta) => _queueDrag(delta, logicalSize),
-                  onPanEnd: () => unawaited(_endDrag()),
-                  onPanCancel: () => unawaited(_cancelDrag()),
-                ),
-          ],
-        );
+        final links=<({Offset a,Offset b,Color color,bool dashed})>[];
+        final handles=<Widget>[];
+        Offset at(NativeJointScreenPoint p)=>Offset(p.x*scaleX,p.y*scaleY);
+        Offset? projected(({double x,double y,double z}) p) {
+          final q=widget.nativeController.projectWorldPointLocal(x:p.x,y:p.y,z:p.z);
+          return q!=null&&q.visible?Offset(q.x*scaleX,q.y*scaleY):null;
+        }
+        for(final chain in widget.chains) {
+          final end=byBone[chain.end],lower=byBone[chain.lower],upper=byBone[chain.upper];
+          if(end==null) continue;
+          final selected=widget.rigController.selectedEffector==chain.effector || _activeChain==chain;
+          final color=_rigLimbColor(chain.effector);
+          if(upper!=null&&lower!=null) links.add((a:at(upper),b:at(lower),color:color,dashed:false));
+          if(lower!=null) links.add((a:at(lower),b:at(end),color:color,dashed:false));
+          ({double x,double y,double z})? targetWorld,poleWorld;
+          for(final saved in widget.rigController.snapshot?.ik ?? const <BridgeIkTarget>[]) {
+            if(saved.effector==chain.effector) {
+              targetWorld=(x:saved.target.x,y:saved.target.y,z:saved.target.z);
+              poleWorld=(x:saved.pole.x,y:saved.pole.y,z:saved.pole.z);
+              break;
+            }
+          }
+          if(_activeChain==chain) {targetWorld=_target??targetWorld;poleWorld=_pole??poleWorld;}
+          if(poleWorld==null&&upper!=null&&lower!=null) {
+            final u=(x:upper.worldX,y:upper.worldY,z:upper.worldZ);
+            final m=(x:lower.worldX,y:lower.worldY,z:lower.worldZ);
+            final e=(x:end.worldX,y:end.worldY,z:end.worldZ);
+            final reach=math.max(_distance3(u,m)+_distance3(m,e),.001);
+            final dir=_normalizedPole(chain.poleDirection);
+            poleWorld=(x:u.x+dir.$1*reach,y:u.y+dir.$2*reach,z:u.z+dir.$3*reach);
+          }
+          final target=targetWorld==null?at(end):projected(targetWorld)??at(end);
+          if((target-at(end)).distance>3) links.add((a:at(end),b:target,color:color,dashed:true));
+          handles.add(_IkEffectorHandle(key:ValueKey('ik-target-${chain.effector}'),label:chain.effector,
+            x:target.dx,y:target.dy,selected:selected,accent:color,
+            onTap:()=>unawaited(widget.rigController.selectEffector(chain.effector)),
+            onPanStart:()=>_beginDrag(chain),onPanUpdate:(d)=>_queueDrag(d,logicalSize),
+            onPanEnd:()=>unawaited(_endDrag()),onPanCancel:()=>unawaited(_cancelDrag())));
+          final polePoint=poleWorld==null?null:projected(poleWorld);
+          if(selected&&polePoint!=null&&lower!=null) {
+            links.add((a:at(lower),b:polePoint,color:color,dashed:true));
+            handles.add(_IkEffectorHandle(key:ValueKey('ik-pole-${chain.effector}'),label:'${chain.effector} pole',
+              x:polePoint.dx,y:polePoint.dy,selected:true,accent:color,pole:true,
+              onTap:()=>unawaited(widget.rigController.selectEffector(chain.effector)),
+              onPanStart:()=>_beginDrag(chain,pole:true),onPanUpdate:(d)=>_queueDrag(d,logicalSize),
+              onPanEnd:()=>unawaited(_endDrag()),onPanCancel:()=>unawaited(_cancelDrag())));
+          }
+        }
+        return Stack(fit:StackFit.expand,children:[
+          IgnorePointer(child:CustomPaint(painter:_IkChainPainter(links))),
+          ...handles,
+        ]);
       },
     );
   }
@@ -3180,6 +3225,8 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
 
 class _IkEffectorHandle extends StatelessWidget {
   const _IkEffectorHandle({
+    super.key,
+    this.pole = false,
     required this.label,
     required this.x,
     required this.y,
@@ -3192,6 +3239,7 @@ class _IkEffectorHandle extends StatelessWidget {
     required this.onPanCancel,
   });
 
+  final bool pole;
   final String label;
   final double x;
   final double y;
@@ -3205,7 +3253,7 @@ class _IkEffectorHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = selected ? 28.0 : 23.0;
+    final size = pole ? 34.0 : selected ? 40.0 : 34.0;
     return Positioned(
       left: x - size / 2,
       top: y - size / 2,
@@ -3220,34 +3268,42 @@ class _IkEffectorHandle extends StatelessWidget {
           onPanUpdate: (details) => onPanUpdate(details.delta),
           onPanEnd: (_) => onPanEnd(),
           onPanCancel: onPanCancel,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: selected
-                  ? accent
-                  : accent.withValues(alpha: 0.22),
-              border: Border.all(
-                color: selected ? Colors.white : accent,
-                width: selected ? 2.4 : 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: accent.withValues(alpha: selected ? 0.42 : 0.2),
-                  blurRadius: selected ? 14 : 8,
-                ),
-              ],
+          child: Center(child: Transform.rotate(angle:pole?math.pi/4:0,
+            child: Container(width:pole?19:30,height:pole?19:30,
+              decoration:BoxDecoration(color:accent.withValues(alpha:selected ? .95 : .78),
+                borderRadius:BorderRadius.circular(pole?2:6),
+                border:Border.all(color:Colors.white,width:2),
+                boxShadow:const [BoxShadow(color:Colors.black45,blurRadius:4)]),
+              child:Transform.rotate(angle:pole?-math.pi/4:0,child:Icon(
+                pole?Icons.adjust_rounded:Icons.open_with_rounded,color:Colors.white,size:pole?12:19)),
             ),
-            child: Icon(
-              Icons.open_with_rounded,
-              size: selected ? 15 : 12,
-              color: selected ? Colors.white : accent,
-            ),
-          ),
+          )),
         ),
       ),
     );
   }
+}
+
+class _IkChainPainter extends CustomPainter {
+  _IkChainPainter(this.links);
+  final List<({Offset a,Offset b,Color color,bool dashed})> links;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final link in links) {
+      final delta=link.b-link.a,length=delta.distance;
+      if(length<1)continue;
+      final paint=Paint()..color=link.color..strokeWidth=link.dashed?2.0:3.0..strokeCap=StrokeCap.round;
+      if(!link.dashed) {
+        canvas.drawLine(link.a,link.b,Paint()..color=const Color(0xff172033).withValues(alpha:.65)..strokeWidth=5..strokeCap=StrokeCap.round);
+        canvas.drawLine(link.a,link.b,paint);
+      } else {
+        final unit=delta/length;
+        for(double x=0;x<length;x+=10) canvas.drawLine(link.a+unit*x,link.a+unit*math.min(x+5,length),paint);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _IkChainPainter oldDelegate)=>true;
 }
 
 class _FkGizmoOverlay extends StatefulWidget {
@@ -3290,8 +3346,8 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
   Future<void> _start(String axis) async {
     final bone = widget.rigController.selectedBone;
     if (bone == null) return;
-    _axis = axis;
-    _delta = 0;
+    if (widget.workspaceController.navigationLocked) return;
+    setState(() { _axis = axis; _delta = 0; });
     _base = widget.rigController.selectedFkRotation ??
         const BridgeEuler(x: 0, y: 0, z: 0);
     widget.workspaceController.beginPoseGesture();
@@ -3304,11 +3360,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
     final base = _base;
     if (bone == null || axis == null || base == null) return;
 
-    final movement = axis == 'y'
-        ? -details.delta.dy
-        : axis == 'x'
-            ? details.delta.dx
-            : (details.delta.dx - details.delta.dy) * 0.5;
+    final movement = axis == 'x' ? details.delta.dy : axis == 'y' ? details.delta.dx : (details.delta.dx + details.delta.dy) * .7071;
     _delta += movement * 0.012;
 
     final constraint = widget.boneConstraints[bone];
@@ -3341,6 +3393,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
       _axis = null;
       _delta = 0;
       _base = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -3356,6 +3409,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
       _axis = null;
       _delta = 0;
       _base = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -3394,10 +3448,10 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
           fit: StackFit.expand,
           children: [
             Positioned(
-              left: x - 46,
-              top: y - 46,
-              width: 92,
-              height: 92,
+              left: x - 66,
+              top: y - 66,
+              width: 132,
+              height: 132,
               child: IgnorePointer(
                 child: CustomPaint(
                   painter: _FkRotationRingPainter(
@@ -3411,7 +3465,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             if (allowed.contains('x'))
             _FkAxisHandle(
               axis: 'X',
-              x: x + 32,
+              x: x + 34,
               y: y,
               active: _axis == 'x',
               onStart: () => _begin('x'),
@@ -3423,7 +3477,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             _FkAxisHandle(
               axis: 'Y',
               x: x,
-              y: y - 32,
+              y: y - 46,
               active: _axis == 'y',
               onStart: () => _begin('y'),
               onUpdate: _update,
@@ -3433,8 +3487,8 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             if (allowed.contains('z'))
             _FkAxisHandle(
               axis: 'Z',
-              x: x + 24,
-              y: y + 24,
+              x: x - 40,
+              y: y + 40,
               active: _axis == 'z',
               onStart: () => _begin('z'),
               onUpdate: _update,
@@ -3462,18 +3516,15 @@ class _FkRotationRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final baseRadius = size.shortestSide * 0.34;
+    final baseRadius = 34.0;
 
     void drawRing(String axis, double radius, double start, double sweep) {
       if (!allowedAxes.contains(axis)) return;
       final active = activeAxis == axis;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = active ? 3.2 : 1.6
-        ..strokeCap = StrokeCap.round
-        ..color = active
-            ? accent
-            : accent.withValues(alpha: 0.52);
+      final color = _rigAxisColor(axis);
+      final paint = Paint()..style=PaintingStyle.stroke..strokeWidth=active?4.5:3.0..strokeCap=StrokeCap.round..color=color;
+      canvas.drawArc(Rect.fromCircle(center:center,radius:radius),start,sweep,false,
+        Paint()..style=PaintingStyle.stroke..strokeWidth=active?7:5..color=const Color(0xff172033).withValues(alpha:.65));
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: radius),
         start,
@@ -3483,9 +3534,9 @@ class _FkRotationRingPainter extends CustomPainter {
       );
     }
 
-    drawRing('x', baseRadius, -math.pi * 0.22, math.pi * 1.44);
-    drawRing('y', baseRadius + 7, math.pi * 0.12, math.pi * 1.32);
-    drawRing('z', baseRadius + 14, -math.pi * 0.68, math.pi * 1.28);
+    drawRing('x',baseRadius,-math.pi*.65,math.pi*1.6);
+    drawRing('y',baseRadius+12,-math.pi*.95,math.pi*1.6);
+    drawRing('z',baseRadius+22,math.pi*.2,math.pi*1.6);
 
     canvas.drawCircle(
       center,
@@ -3527,7 +3578,8 @@ class _FkAxisHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    const size = 24.0;
+    final axisColor = _rigAxisColor(axis);
+    const size = 30.0;
     return Positioned(
       left: x - size / 2,
       top: y - size / 2,
@@ -3545,7 +3597,7 @@ class _FkAxisHandle extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: active
-                ? colors.primary
+                ? axisColor
                 : colors.surface.withValues(alpha: 0.94),
             border: Border.all(
               color: active ? Colors.white : colors.primary,
@@ -3572,118 +3624,97 @@ class _FkAxisHandle extends StatelessWidget {
   }
 }
 
-class _RigJointOverlay extends StatelessWidget {
-  const _RigJointOverlay({
-    required this.nativeController,
-    required this.rigController,
-    required this.sceneKey,
-  });
+// Rig colors are anatomical, never reused as XYZ axis labels.
+Color _rigLimbColor(String bone) {
+  final name = bone.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'),'');
+  final leg = ['leg','thigh','calf','shin','foot','ankle','toe','knee'].any(name.contains);
+  if (name.contains('left') || name.endsWith('l')) return leg ? const Color(0xff0891b2) : const Color(0xff2563eb);
+  if (name.contains('right') || name.endsWith('r')) return leg ? const Color(0xffd97706) : const Color(0xffe11d48);
+  if (name.contains('tail')) return const Color(0xff0d9488);
+  return const Color(0xff7c3aed);
+}
 
+Color _rigAxisColor(String axis) => switch(axis.toLowerCase()) {
+  'x' => const Color(0xffef4444), 'y' => const Color(0xff16a34a), _ => const Color(0xff2563eb),
+};
+
+class _RigJointOverlay extends StatelessWidget {
+  const _RigJointOverlay({required this.nativeController,required this.rigController,required this.sceneKey});
   final NativeViewportController nativeController;
   final NativeRigController rigController;
   final String sceneKey;
 
   @override
   Widget build(BuildContext context) {
-    final points = nativeController
-        .sceneJointScreenPoints(sceneKey)
-        .where((point) => point.visible)
-        .toList(growable: false)
-      ..sort((a, b) => b.depth.compareTo(a.depth));
-
-    if (points.isEmpty ||
-        nativeController.physicalWidth <= 0 ||
-        nativeController.physicalHeight <= 0) {
-      return const SizedBox.shrink();
-    }
-
-    final colors = Theme.of(context).colorScheme;
-    final selectedBone = rigController.selectedBone;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scaleX =
-            constraints.maxWidth / nativeController.physicalWidth;
-        final scaleY =
-            constraints.maxHeight / nativeController.physicalHeight;
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final point in points)
-              _RigJointHandle(
-                point: point,
-                selected: point.bone == selectedBone,
-                x: point.x * scaleX,
-                y: point.y * scaleY,
-                accent: colors.primary,
-                onTap: () => unawaited(
-                  rigController.selectBone(point.bone),
-                ),
-              ),
-          ],
-        );
-      },
-    );
+    final points = nativeController.sceneJointScreenPoints(sceneKey).where((p)=>p.visible).toList()
+      ..sort((a,b)=>b.depth.compareTo(a.depth));
+    if(points.isEmpty || nativeController.physicalWidth<=0 || nativeController.physicalHeight<=0) return const SizedBox.shrink();
+    final selected=rigController.selectedBone;
+    return LayoutBuilder(builder:(context,constraints) {
+      final sx=constraints.maxWidth/nativeController.physicalWidth;
+      final sy=constraints.maxHeight/nativeController.physicalHeight;
+      final byName={for(final p in points) p.bone:Offset(p.x*sx,p.y*sy)};
+      return Stack(fit:StackFit.expand,children:[
+        IgnorePointer(child:CustomPaint(painter:_SkeletonOverlayPainter(points,byName,selected))),
+        for(final point in points)
+          _RigJointHandle(key:ValueKey(point.bone),point:point,selected:point.bone==selected,
+            x:byName[point.bone]!.dx,y:byName[point.bone]!.dy,
+            accent:_rigLimbColor(point.bone),onTap:()=>unawaited(rigController.selectBone(point.bone))),
+      ]);
+    });
   }
 }
 
-class _RigJointHandle extends StatelessWidget {
-  const _RigJointHandle({
-    required this.point,
-    required this.selected,
-    required this.x,
-    required this.y,
-    required this.accent,
-    required this.onTap,
-  });
+class _SkeletonOverlayPainter extends CustomPainter {
+  _SkeletonOverlayPainter(this.points,this.positions,this.selected);
+  final List<NativeJointScreenPoint> points;
+  final Map<String,Offset> positions;
+  final String? selected;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final child in points) {
+      final parent=child.parent;
+      if(parent==null || !positions.containsKey(parent)) continue;
+      final a=positions[parent]!,b=positions[child.bone]!;
+      final d=b-a;
+      if(d.distance<3) continue;
+      final u=d/d.distance;
+      final side=Offset(-u.dy,u.dx)*math.min(5.5,d.distance*.15);
+      final wide=a+d*.25;
+      final path=Path()..moveTo(a.dx,a.dy)..lineTo((wide+side).dx,(wide+side).dy)
+        ..lineTo(b.dx,b.dy)..lineTo((wide-side).dx,(wide-side).dy)..close();
+      final active=parent==selected || child.bone==selected;
+      final color=_rigLimbColor(child.bone);
+      canvas.drawPath(path,Paint()..color=color.withValues(alpha:active ? .98 : .76));
+      canvas.drawPath(path,Paint()..color=const Color(0xff172033).withValues(alpha:.78)..style=PaintingStyle.stroke..strokeWidth=active?2:1.2);
+      if(active) canvas.drawLine(a,b,Paint()..color=Colors.white.withValues(alpha:.8)..strokeWidth=1);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _SkeletonOverlayPainter oldDelegate)=>true;
+}
 
+class _RigJointHandle extends StatelessWidget {
+  const _RigJointHandle({super.key,required this.point,required this.selected,required this.x,required this.y,required this.accent,required this.onTap});
   final NativeJointScreenPoint point;
   final bool selected;
-  final double x;
-  final double y;
+  final double x,y;
   final Color accent;
   final VoidCallback onTap;
-
   @override
   Widget build(BuildContext context) {
-    final size = selected ? 18.0 : 13.0;
-    return Positioned(
-      left: x - size / 2,
-      top: y - size / 2,
-      width: size,
-      height: size,
-      child: Tooltip(
-        message: point.bone,
-        waitDuration: const Duration(milliseconds: 350),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: selected
-                  ? accent
-                  : accent.withValues(alpha: 0.18),
-              border: Border.all(
-                color: selected
-                    ? Colors.white
-                    : accent.withValues(alpha: 0.9),
-                width: selected ? 2 : 1.2,
-              ),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: accent.withValues(alpha: 0.38),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
-            ),
-          ),
+    const hit=22.0;
+    final size=selected?15.0:9.0;
+    return Positioned(left:x-hit/2,top:y-hit/2,width:hit,height:hit,
+      child:Tooltip(message:point.bone,child:MouseRegion(cursor:SystemMouseCursors.click,
+        child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:onTap,
+          child:Center(child:Container(width:size,height:size,
+            decoration:BoxDecoration(shape:BoxShape.circle,color:accent,
+              border:Border.all(color:selected?Colors.white:const Color(0xff172033),width:selected?2.5:1.3),
+              boxShadow:selected?[const BoxShadow(color:Colors.black45,blurRadius:5)]:null),
+          )),
         ),
-      ),
+      )),
     );
   }
 }
