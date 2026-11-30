@@ -39,48 +39,9 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
         )
     })?;
 
-    let mut skinned_node_id = None::<u32>;
-    for node in &scene.nodes {
-        let Some(mesh) = &node.mesh else {
-            continue;
-        };
-        if mesh.skin_deformers.is_empty() {
-            continue;
-        }
-        if mesh.skin_deformers.len() > 1 {
-            return Err(format!(
-                "FBX node '{}' has {} skin deformers; Native Builder currently supports one.",
-                node.element.name,
-                mesh.skin_deformers.len()
-            ));
-        }
-        if let Some(existing) = skinned_node_id {
-            if existing != node.element.typed_id {
-                return Err(
-                    "Native FBX skinning currently supports one skinned mesh node per scene. Export a single skinned base character or use GLB/glTF for multi-skinned scenes."
-                        .to_owned(),
-                );
-            }
-        } else {
-            skinned_node_id = Some(node.element.typed_id);
-        }
-    }
-
-    let (skeleton, bone_joint_indices) = if let Some(node_id) = skinned_node_id {
-        let node = scene
-            .nodes
-            .iter()
-            .find(|candidate| candidate.element.typed_id == node_id)
-            .ok_or_else(|| "FBX skinned node disappeared during decode".to_owned())?;
-        let mesh = node
-            .mesh
-            .as_ref()
-            .ok_or_else(|| "FBX skinned node has no mesh".to_owned())?;
-        let skin = &mesh.skin_deformers[0];
-        build_skeleton(&scene, skin)?
-    } else {
-        (RenderSkeleton::default(), HashMap::new())
-    };
+    // A character can contain several mesh objects sharing one armature.
+    // Collect all deforming bones and ancestors before decoding any mesh.
+    let (skeleton, bone_joint_indices) = build_skeleton(&scene)?;
 
     let mut rendered = RenderScene {
         meshes: Vec::new(),
@@ -109,9 +70,19 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
         // Resolve each unique control vertex only once. Triangle corners reuse
         // the same skin weights; walking the skin list per corner is expensive.
         let cached_weights = if let Some(skin) = skin {
+            let mut cluster_joints = Vec::with_capacity(skin.clusters.len());
+            for cluster in &skin.clusters {
+                let bone = cluster.bone_node.as_deref()
+                    .ok_or_else(|| "FBX skin cluster is missing its bone node".to_owned())?;
+                let joint = *bone_joint_indices.get(&bone.element.typed_id)
+                    .ok_or_else(|| "FBX cluster bone is missing from the shared rig".to_owned())?;
+                cluster_joints.push(binding_joint(
+                    &mut rendered.skeleton, joint, matrix_to_render(cluster.geometry_to_bone),
+                )?);
+            }
             let mut values = Vec::with_capacity(skin.vertices.len());
             for index in 0..skin.vertices.len() {
-                values.push(skin_weights(skin, index, &bone_joint_indices)?);
+                values.push(skin_weights(skin, index, &cluster_joints)?);
             }
             Some(values)
         } else { None };
@@ -137,12 +108,13 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
                         let (joints, weights) = *cached.get(control_vertex)
                             .ok_or_else(|| format!("FBX skin vertex {control_vertex} is missing"))?;
 
-                        (
-                            vec3_to_f32(local_position),
-                            normalize_vec3(local_normal),
-                            joints,
-                            weights,
-                        )
+                        if weights.iter().sum::<f32>() > f32::EPSILON {
+                            (vec3_to_f32(local_position), normalize_vec3(local_normal), joints, weights)
+                        } else {
+                            // Unweighted vertices must still be in world space.
+                            (vec3_to_f32(ufbx::transform_position(&node.geometry_to_world, local_position)),
+                             normalize_vec3(ufbx::transform_direction(&normal_matrix, local_normal)), joints, weights)
+                        }
                     } else {
                         let world_position = ufbx::transform_position(
                             &node.geometry_to_world,
@@ -206,24 +178,27 @@ pub fn decode_fbx_scene(path: impl AsRef<Path>) -> Result<RenderScene, String> {
 
 fn build_skeleton(
     scene: &ufbx::Scene,
-    skin: &ufbx::SkinDeformer,
-) -> Result<(RenderSkeleton, HashMap<u32, u16>), String> {
+ ) -> Result<(RenderSkeleton, HashMap<u32, u16>), String> {
     let mut included = HashSet::<u32>::new();
     let mut inverse_by_node = HashMap::<u32, ufbx::Matrix>::new();
 
-    for cluster in &skin.clusters {
-        let bone = cluster
-            .bone_node
-            .as_deref()
-            .ok_or_else(|| "FBX skin cluster is missing its bone node".to_owned())?;
-        inverse_by_node
-            .entry(bone.element.typed_id)
-            .or_insert(cluster.geometry_to_bone);
-
-        let mut current = Some(bone);
-        while let Some(node) = current {
-            included.insert(node.element.typed_id);
-            current = node.parent.as_deref();
+    for node in &scene.nodes {
+        if node.is_root || !node.visible { continue; }
+        let Some(mesh) = &node.mesh else { continue; };
+        if mesh.skin_deformers.len() > 1 {
+            return Err(format!("FBX node '{}' has multiple skin deformers on one mesh; only one per mesh is supported.", node.element.name));
+        }
+        if mesh.skin_deformers.is_empty() { continue; }
+        let skin = &mesh.skin_deformers[0];
+        for cluster in &skin.clusters {
+            let bone = cluster.bone_node.as_deref()
+                .ok_or_else(|| "FBX skin cluster is missing its bone node".to_owned())?;
+            inverse_by_node.entry(bone.element.typed_id).or_insert(cluster.geometry_to_bone);
+            let mut current = Some(bone);
+            while let Some(node) = current {
+                included.insert(node.element.typed_id);
+                current = node.parent.as_deref();
+            }
         }
     }
 
@@ -279,10 +254,35 @@ fn build_skeleton(
     Ok((RenderSkeleton { joints }, index_by_node))
 }
 
+// The same bone can have different inverse binds for separate FBX meshes.
+// A hidden identity child inherits the real bone's animation while retaining
+// the exact cluster-specific inverse bind. No duplicated editable rig bones.
+fn binding_joint(skeleton: &mut RenderSkeleton, bone: u16, inverse: [[f32; 4]; 4]) -> Result<u16, String> {
+    let original = skeleton.joints.get(bone as usize)
+        .ok_or_else(|| "FBX binding joint is out of range".to_owned())?;
+    if original.inverse_bind_matrix == inverse { return Ok(bone); }
+    if let Some(index) = skeleton.joints.iter().position(|joint|
+        joint.parent == Some(u32::from(bone)) &&
+        joint.name.starts_with("__freshstl_bind_") &&
+        joint.inverse_bind_matrix == inverse
+    ) {
+        return u16::try_from(index).map_err(|_| "FBX skin joint limit exceeded".to_owned());
+    }
+    let index = u16::try_from(skeleton.joints.len())
+        .map_err(|_| "FBX skin joint limit exceeded".to_owned())?;
+    skeleton.joints.push(RenderJoint {
+        name: format!("__freshstl_bind_{index}"),
+        parent: Some(u32::from(bone)),
+        inverse_bind_matrix: inverse,
+        local_matrix: identity_matrix(),
+    });
+    Ok(index)
+}
+
 fn skin_weights(
     skin: &ufbx::SkinDeformer,
     control_vertex: usize,
-    bone_joint_indices: &HashMap<u32, u16>,
+    cluster_joints: &[u16],
 ) -> Result<([u16; 4], [f32; 4]), String> {
     let skin_vertex = skin
         .vertices
@@ -305,24 +305,8 @@ fn skin_weights(
             break;
         }
 
-        let cluster = skin
-            .clusters
-            .get(weight.cluster_index as usize)
-            .ok_or_else(|| {
-                format!(
-                    "FBX skin weight references missing cluster {}",
-                    weight.cluster_index
-                )
-            })?;
-        let bone = cluster
-            .bone_node
-            .as_deref()
-            .ok_or_else(|| "FBX skin cluster is missing its bone node".to_owned())?;
-        let Some(&joint_index) =
-            bone_joint_indices.get(&bone.element.typed_id)
-        else {
-            continue;
-        };
+        let joint_index = *cluster_joints.get(weight.cluster_index as usize)
+            .ok_or_else(|| "FBX skin weight references a missing cluster".to_owned())?;
 
         let value = weight.weight as f32;
         if !value.is_finite() || value <= 0.0 {
@@ -384,6 +368,27 @@ fn normalize_vec3(value: ufbx::Vec3) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_bone_preserves_distinct_mesh_bind_matrices_and_pose() {
+        let mut skeleton = RenderSkeleton { joints: vec![RenderJoint {
+            name: "Hand".into(), parent: None, inverse_bind_matrix: identity_matrix(),
+            local_matrix: identity_matrix(),
+        }] };
+        let mut other_bind = identity_matrix();
+        other_bind[3][0] = 2.0;
+        assert_eq!(binding_joint(&mut skeleton, 0, identity_matrix()).unwrap(), 0);
+        let other = binding_joint(&mut skeleton, 0, other_bind).unwrap();
+        assert_ne!(other, 0);
+        assert_eq!(binding_joint(&mut skeleton, 0, other_bind).unwrap(), other);
+        let mut pose = builder_render::SkeletonPose::from_skeleton(&skeleton).unwrap();
+        let mut moved = identity_matrix();
+        moved[3][1] = 3.0;
+        pose.set_local_matrix(0, moved).unwrap();
+        let palette = pose.palette().unwrap();
+        assert_eq!(builder_render::transform_point(palette[0], [0.0; 3]), [0.0, 3.0, 0.0]);
+        assert_eq!(builder_render::transform_point(palette[other as usize], [0.0; 3]), [2.0, 3.0, 0.0]);
+    }
 
     #[test]
     fn matrix_conversion_matches_translation_layout() {
