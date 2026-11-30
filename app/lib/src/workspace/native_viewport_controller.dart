@@ -38,6 +38,7 @@ class NativeViewportController extends ChangeNotifier {
   final Map<String, Future<void>> _transformWriteTail =
       <String, Future<void>>{};
   bool _initializing = false;
+  Completer<void>? _initDone;
   bool _orbitInFlight = false;
   bool _zoomInFlight = false;
   double _pendingOrbitX = 0;
@@ -46,7 +47,7 @@ class NativeViewportController extends ChangeNotifier {
   int _width = 0;
   int _height = 0;
 
-  bool get ready => _session != null && _error == null;
+  bool get ready => !_initializing && _session != null && _error == null;
   bool get initializing => _initializing;
   String? get error => _error;
   BridgeCameraState? get camera => _camera;
@@ -79,25 +80,26 @@ class NativeViewportController extends ChangeNotifier {
     final width = _physicalExtent(logicalWidth, scale);
     final height = _physicalExtent(logicalHeight, scale);
 
+    if (_disposed) return;
+    final inFlight = _initDone;
+    if (inFlight != null) {
+      await inFlight.future;
+      if (_disposed || _session == null || _error != null) return;
+    }
     if (_session != null) {
-      await resize(
-        logicalWidth: logicalWidth,
-        logicalHeight: logicalHeight,
-        devicePixelRatio: devicePixelRatio,
-      );
+      await resize(logicalWidth: logicalWidth, logicalHeight: logicalHeight,
+        devicePixelRatio: devicePixelRatio);
       return;
     }
-    if (_initializing) return;
 
+    final done = Completer<void>();
+    _initDone = done;
     _initializing = true;
     _error = null;
     notifyListeners();
-
     try {
-      final session = await NativeViewportSession.create(
-        width: width,
-        height: height,
-      );
+      final session = await NativeViewportSession.create(width: width, height: height);
+      if (_disposed) { session.dispose(); return; }
       _session = session;
       _width = width;
       _height = height;
@@ -105,12 +107,15 @@ class NativeViewportController extends ChangeNotifier {
       await _ensureTexture();
       await session.renderFrame();
       await _markTextureFrame();
-      await _loadPendingScenes();
     } catch (error) {
       _error = error.toString();
+      _session?.dispose();
+      _session = null;
     } finally {
       _initializing = false;
-      notifyListeners();
+      _initDone = null;
+      done.complete();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -122,8 +127,10 @@ class NativeViewportController extends ChangeNotifier {
     final session = _session;
     if (session == null) return;
 
-    final width = _physicalExtent(logicalWidth, devicePixelRatio);
-    final height = _physicalExtent(logicalHeight, devicePixelRatio);
+    final largest = logicalWidth > logicalHeight ? logicalWidth : logicalHeight;
+    final scale = largest * devicePixelRatio > 2048 ? 2048 / largest : devicePixelRatio;
+    final width = _physicalExtent(logicalWidth, scale);
+    final height = _physicalExtent(logicalHeight, scale);
     if (width == _width && height == _height) return;
 
     try {
@@ -229,28 +236,22 @@ class NativeViewportController extends ChangeNotifier {
     required double metersPerUnit,
     void Function(String)? onProgress,
   }) async {
-    if (sceneKey.isEmpty || path.isEmpty) return;
-
+    if (sceneKey.isEmpty || path.isEmpty) throw ArgumentError('Model path is empty');
+    if (_disposed) throw StateError('Viewport was closed');
+    onProgress?.call('Waiting for native renderer…');
+    final pendingInit = _initDone;
+    if (pendingInit != null) await pendingInit.future;
+    if (_session == null && _error == null && !_disposed) {
+      await ensureInitialized(logicalWidth: 960, logicalHeight: 540, devicePixelRatio: 1);
+    }
+    if (_disposed || !ready) {
+      throw StateError(_error ?? 'Native viewport did not initialize.');
+    }
     _pendingScenes[sceneKey] = (
       path: path,
-      metersPerUnit:
-          metersPerUnit.isFinite && metersPerUnit > 0 ? metersPerUnit : 1,
+      metersPerUnit: metersPerUnit.isFinite && metersPerUnit > 0 ? metersPerUnit : 1,
     );
-
-    if (_session == null || _initializing) {
-      if (_error != null) throw StateError(_error!);
-      notifyListeners();
-      return;
-    }
     await _loadSceneKey(sceneKey, onProgress: onProgress);
-  }
-
-  Future<void> _loadPendingScenes() async {
-    if (_session == null || _pendingScenes.isEmpty) return;
-    final keys = _pendingScenes.keys.toList(growable: false);
-    for (final key in keys) {
-      try { await _loadSceneKey(key); } catch (_) { /* Error is retained in sceneError. */ }
-    }
   }
 
   Future<void> _loadSceneKey(String sceneKey, {void Function(String)? onProgress}) async {
@@ -292,11 +293,12 @@ class NativeViewportController extends ChangeNotifier {
       }
       _sceneError = null;
       onProgress?.call('Rendering first 3D frame…');
-      await _markTextureFrame();
+      await _markTextureFrame(requireGeometry: true);
+      if (_textureError != null) throw StateError(_textureError!);
       notifyListeners();
     } catch (error) {
       _sceneError = error.toString();
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       rethrow;
     }
   }
@@ -782,7 +784,7 @@ class NativeViewportController extends ChangeNotifier {
     }
   }
 
-  Future<void> _markTextureFrame() async {
+  Future<void> _markTextureFrame({bool requireGeometry = false}) async {
     final session = _session;
     if (session == null || _disposed) return;
     if (_textureId != null) {
@@ -804,7 +806,11 @@ class NativeViewportController extends ChangeNotifier {
           frame.rgba.length != frame.width * frame.height * 4) {
         throw StateError('Native renderer returned invalid RGBA data');
       }
-      final buffer = await ui.ImmutableBuffer.fromUint8List(Uint8List.fromList(frame.rgba));
+      final bytes = Uint8List.fromList(frame.rgba);
+      if (requireGeometry && !frameHasVisibleGeometry(bytes)) {
+        throw StateError('Mesh uploaded but GPU returned a uniform background. Try another model or restart the renderer.');
+      }
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       ui.Image? image;
       try {
         final descriptor = ui.ImageDescriptor.raw(buffer,
@@ -829,6 +835,17 @@ class NativeViewportController extends ChangeNotifier {
         _textureError = 'GPU frame readback failed: $error';
       }
     }
+  }
+
+  @visibleForTesting
+  static bool frameHasVisibleGeometry(Uint8List rgba) {
+    if (rgba.length < 8 || rgba.length % 4 != 0) return false;
+    final r = rgba[0], g = rgba[1], b = rgba[2];
+    for (var i = 4; i < rgba.length; i += 4) {
+      if ((rgba[i] - r).abs() > 3 || (rgba[i+1] - g).abs() > 3 ||
+          (rgba[i+2] - b).abs() > 3) return true;
+    }
+    return false;
   }
 
   int _physicalExtent(double logical, double ratio) {
