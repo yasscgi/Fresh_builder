@@ -1,10 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'src/workspace/editable_text_geometry.dart';
+import 'src/workspace/editable_text_dialog.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'src/cloud/native_print_export.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fresh_builder_viewport_texture/fresh_builder_viewport_texture.dart';
 
 import 'src/cloud/builder_asset_disk_cache.dart';
@@ -12,10 +15,12 @@ import 'src/cloud/builder_cloud_models.dart';
 import 'src/cloud/builder_cloud_repository.dart';
 import 'src/cloud/builder_product_repository.dart';
 import 'src/cloud/cloud_account_button.dart';
+import 'src/cloud/freshstl_login_gate.dart';
 import 'src/cloud/cloud_asset_dock.dart';
 import 'src/cloud/cloud_product_picker_button.dart';
 import 'src/cloud/supabase_bootstrap.dart';
 import 'src/rust/api/rig.dart';
+import 'src/rust/api/builder.dart' show BridgeMaterialSet;
 import 'src/rust/frb_generated.dart';
 import 'src/workspace/asset_transform_ui.dart';
 import 'src/workspace/builder_design_autosave.dart';
@@ -24,6 +29,7 @@ import 'src/workspace/builder_persistence_actions.dart';
 import 'src/workspace/builder_saved_designs_picker.dart';
 import 'src/workspace/builder_workspace.dart';
 import 'src/workspace/current_builder_ui.dart';
+import 'src/workspace/builder_3d_icon.dart';
 import 'src/workspace/native_rig_controller.dart';
 import 'src/workspace/native_viewport_controller.dart';
 import 'src/workspace/native_viewport_surface.dart';
@@ -46,26 +52,60 @@ class FreshBuilderApp extends StatefulWidget {
 }
 
 class _FreshBuilderAppState extends State<FreshBuilderApp> {
-  ThemeMode _themeMode = ThemeMode.dark;
+  ThemeMode _themeMode = ThemeMode.light;
 
   static ThemeData _theme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF7C3AED),
       brightness: brightness,
-      surface: dark ? const Color(0xFF111427) : const Color(0xFFFFFFFF),
+      surface: dark ? const Color(0xFF181B24) : const Color(0xFFFFFFFF),
+    ).copyWith(
+      primary: dark ? const Color(0xFFB9A3FF) : const Color(0xFF6D28D9),
+      onPrimary: dark ? const Color(0xFF241049) : Colors.white,
+      primaryContainer: dark ? const Color(0xFF39275F) : const Color(0xFFEDE5FF),
+      onPrimaryContainer: dark ? const Color(0xFFE9DFFF) : const Color(0xFF42168A),
+      onSurface: dark ? const Color(0xFFF0F1F5) : const Color(0xFF20232D),
+      onSurfaceVariant: dark ? const Color(0xFFB5BAC9) : const Color(0xFF535B6D),
+      surfaceContainerHighest: dark ? const Color(0xFF292E3B) : const Color(0xFFE9EBF1),
+      outlineVariant: dark ? const Color(0xFF353B49) : const Color(0xFFD9DDE7),
     );
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          dark ? const Color(0xFF090B19) : const Color(0xFFF7F7FB),
-      dividerColor: dark
-          ? const Color(0xFF8B5CF6).withValues(alpha: 0.18)
-          : const Color(0xFF7C3AED).withValues(alpha: 0.12),
+      scaffoldBackgroundColor: dark ? const Color(0xFF101219) : const Color(0xFFF3F5F9),
+      dividerColor: scheme.outlineVariant,
+      fontFamily: 'Segoe UI',
+      visualDensity: VisualDensity.standard,
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8), border: Border.all(color: scheme.outlineVariant)),
+        textStyle: TextStyle(color: scheme.onSurface, fontSize: 12),
+        waitDuration: const Duration(milliseconds: 450),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      ),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        shape: shape, minimumSize: const Size(44, 44),
+        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      )),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        shape: shape, minimumSize: const Size(44, 42),
+      )),
+      snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: shape),
     );
   }
 
+  Widget _builderPage() => BuilderPage(
+    cloudReady: widget.cloudReady,
+    onToggleTheme: () => setState(() {
+      _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    }),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -75,13 +115,9 @@ class _FreshBuilderAppState extends State<FreshBuilderApp> {
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
-      home: BuilderPage(
-        cloudReady: widget.cloudReady,
-        onToggleTheme: () => setState(() {
-          _themeMode =
-              _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-        }),
-      ),
+      home: widget.cloudReady
+          ? FreshStlLoginGate(builder: (_) => _builderPage())
+          : _builderPage(),
     );
   }
 }
@@ -112,6 +148,7 @@ class _BuilderPageState extends State<BuilderPage> {
   BuilderAssetDiskCache? _assetCache;
   bool _cloudLoading = false;
   bool _assetLoading = false;
+  bool _printExportActive = false;
   String? _cloudError;
   String? _assetError;
   static const _persistence = BuilderDesignPersistence();
@@ -142,6 +179,16 @@ class _BuilderPageState extends State<BuilderPage> {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Theme changes are propagated after layout, not during widget build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_nativeViewport.setDarkBackground(dark));
+    });
+  }
+
   void _scheduleLocalAutosave() {
     final product = _selectedProduct;
     if (product == null || _sceneSelections.isEmpty) return;
@@ -159,47 +206,175 @@ class _BuilderPageState extends State<BuilderPage> {
     final cache = _assetCache;
     if (cache == null) return;
 
+    final config = data.config;
+    final mode = config?.mode ?? 'character';
+    final rootId = config?.config[mode == 'character'
+        ? 'baseCharacterAssetId'
+        : mode == 'surface_svg' ? 'surfaceBaseAssetId' : 'articulatedRootAssetId'];
     BuilderCloudAsset? base;
     for (final asset in data.assets) {
-      final role = asset.role.trim().toLowerCase();
-      if (role == 'base_character' || asset.type == 'base_character') {
-        base = asset;
-        break;
+      if (asset.id == rootId) { base = asset; break; }
+    }
+    if (base == null && mode == 'character') {
+      for (final asset in data.assets) {
+        if (asset.role == 'base_character' || asset.type == 'base_character') {
+          base = asset; break;
+        }
       }
     }
-    if (base == null) return;
-
-    final choice = BuilderAssetChoice(
-      asset: base,
-      variation: base.variations.isEmpty ? null : base.variations.first,
-    );
+    if (base == null && mode == 'static') {
+      final candidates = data.assets.where((asset) =>
+        asset.role == 'regular' &&
+        !['pose', 'motion', 'rig', 'curve_text'].contains(asset.type) &&
+        asset.metadata['deformationMode'] != 'skinned' &&
+        !data.categories.any((cat) =>
+          (cat.id == asset.categoryId || cat.slug == asset.categorySlug) &&
+          ['pose', 'text', 'material', 'svg'].contains(cat.type)) &&
+        (asset.modelRef != null || asset.variations.any((v) => v.modelRef != null))
+      ).toList();
+      final named = candidates.where((asset) =>
+        ['base','root','body','static','base-model','static-base','root-body','root-model'].contains(asset.categorySlug?.toLowerCase()) ||
+        ['base','body','root','root body','base model','static base'].contains(asset.name.toLowerCase()) ||
+        asset.metadata['slot'] == 'root' ||
+        data.categories.any((cat) => (cat.id == asset.categoryId || cat.slug == asset.categorySlug) && cat.slot == 'root')
+      ).toList();
+      if (named.length == 1) { base = named.single; }
+      else if (named.isEmpty && candidates.length == 1) { base = candidates.single; }
+    }
+    if (base == null) {
+      _workspace.setBusy(false, status: 'No configured base model. Select an asset to begin.');
+      return;
+    }
+    final sceneKey = mode == 'character' ? _baseCharacterSceneKey : _nativeSceneKey(BuilderAssetChoice(asset: base));
+    final baseChoices = _modelChoices(base);
+    final choice = baseChoices.isEmpty ? null : baseChoices.first;
+    if (choice == null) {
+      _workspace.setBusy(false, status: 'No model file for the configured base.');
+      return;
+    }
 
     try {
       _workspace.setBusy(true, status: 'Loading base character');
-      final local = await cache.getOrDownload(choice);
+      void progress(String status) {
+        if (mounted && _workspace.status != status) {
+          NativeViewportController.traceLoadStage(status);
+          _workspace.setBusy(true, status: status);
+        }
+      }
+      final local = await cache.getOrDownload(choice, onProgress: progress);
+      if (!mounted) return;
+      progress('Opening ${local.sourceFormat.toUpperCase()} model · ${((await local.file.length()) / 1048576).toStringAsFixed(1)} MB');
+      if (!mounted) return;
       await _nativeViewport.upsertLocalScene(
-        sceneKey: _baseCharacterSceneKey,
+        sceneKey: sceneKey,
         path: local.file.path,
         metersPerUnit: _metersPerUnit(choice),
+        onProgress: progress,
       );
-      _sceneSelections[_baseCharacterSceneKey] = choice;
-      _scheduleLocalAutosave();
       if (!mounted) return;
-      final nativeScene = _nativeViewport.sceneStatus;
-      _workspace.setBusy(
-        false,
-        status: nativeScene?.loadedToGpu == true
-            ? 'Base character GPU ready'
-            : 'Base character ready',
-      );
+      if (!_nativeViewport.hasLoadedScene(sceneKey) || !_nativeViewport.textureAvailable) {
+        throw StateError('Base model did not reach the visible viewport.');
+      }
+      _sceneSelections[sceneKey] = choice;
+      setState(() { _selectedAsset = choice; _cachedAsset = local; _cloudError = null; });
+      _scheduleLocalAutosave();
+      NativeViewportController.traceLoadStage('Base model rendered');
+      _workspace.setBusy(false, status: 'Base model rendered');
     } catch (error) {
       if (!mounted) return;
-      _workspace.setBusy(false, status: 'Base character load failed');
+      setState(() => _cloudError = 'Base model load failed: $error');
+      NativeViewportController.traceLoadStage('Base model load failed');
+      _workspace.setBusy(false, status: 'Base model load failed');
     }
   }
 
 
+  // One successful geometric variation per category/slot, not all alternatives.
+  Iterable<BuilderAssetChoice> _modelChoices(BuilderCloudAsset asset) sync* {
+    for (final variation in asset.variations) {
+      if (variation.modelRef?.trim().isNotEmpty == true) {
+        yield BuilderAssetChoice(asset: asset, variation: variation);
+      }
+    }
+    if (asset.modelRef?.trim().isNotEmpty == true) yield BuilderAssetChoice(asset: asset);
+  }
+
+  Future<void> _preloadDefaultAssets(BuilderCloudData data) async {
+    final cache = _assetCache;
+    if (cache == null || _nativeViewport.error != null) return;
+    final categories = [...data.categories]..sort((a,b) => a.sortOrder.compareTo(b.sortOrder));
+    final equipped = _sceneSelections.values.toList();
+    final occupied = <String>{..._sceneSelections.keys};
+    final failures = <String>[];
+    var loaded = 0;
+    var expected = 0;
+    final groups = <(BuilderCloudCategory, List<BuilderAssetChoice>)>[];
+    for (final category in categories) {
+      if (['pose','motion','rig','text','curve_text','material','svg','surface_svg','base_character'].contains(category.type.toLowerCase())) continue;
+      if (equipped.any((choice) => choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug)) continue;
+      final candidates = <BuilderAssetChoice>[];
+      for (final asset in data.assets) {
+        if (asset.categoryId != category.id && asset.categorySlug != category.slug) continue;
+        if (['rig','pose','motion','base_character','curve_text','material','text','svg'].contains(asset.role.toLowerCase()) ||
+            ['rig','pose','motion','base_character','curve_text','material','text','svg'].contains(asset.type?.toLowerCase())) continue;
+        candidates.addAll(_modelChoices(asset));
+      }
+      if (candidates.isNotEmpty) groups.add((category,candidates));
+    }
+    expected = groups.length;
+    for (final (category, candidates) in groups) {
+      if (!mounted || _nativeViewport.error != null) break;
+      if (candidates.any((choice) => occupied.contains(_nativeSceneKey(choice)))) continue;
+      var success = false;
+      for (final choice in candidates) {
+        if (!mounted || _nativeViewport.error != null) break;
+        final key = _nativeSceneKey(choice);
+        if (occupied.contains(key)) { success = true; break; }
+        try {
+          final label = 'Equipping ${category.name} · ${loaded+1}/$expected';
+          _workspace.setBusy(true, status: label);
+          final local = await cache.getOrDownload(choice, onProgress: (status) {
+            if (mounted) _workspace.setBusy(true, status: '$label · $status');
+          });
+          if (!mounted) return;
+          await _nativeViewport.upsertLocalScene(sceneKey: key, path: local.file.path,
+            metersPerUnit: _metersPerUnit(choice));
+          if (!_nativeViewport.hasLoadedScene(key)) throw StateError('Asset did not load.');
+          _sceneSelections[key] = choice;
+          occupied.add(key);
+          loaded++;
+          success = true;
+          NativeViewportController.traceLoadStage('Equipped ${category.name}: ${choice.name}');
+          break;
+        } catch (error) {
+          NativeViewportController.traceLoadStage('Skipped ${category.name}: ${choice.name} (${error.runtimeType})');
+        }
+      }
+      if (!success) failures.add(category.name);
+    }
+    if (!mounted) return;
+    if (_nativeViewport.error == null) await _nativeViewport.frameAllModels();
+    if (!mounted) return;
+    if (failures.isNotEmpty) setState(() => _assetError = 'Could not equip: ${failures.join(", ")}. Choose another variation.');
+    _workspace.setBusy(false, status: 'Equipped ${_sceneSelections.length} models' +
+        (failures.isEmpty ? '' : ' · ${failures.length} categories unavailable'));
+    _scheduleLocalAutosave();
+  }
+
+  Future<void> _showMaterials() async {
+    if (_printExportActive) return;
+    if (_cloudLoading || _assetLoading) return;
+    final selectedKey = _selectedAsset == null ? null : _nativeSceneKey(_selectedAsset!);
+    final names = <String, String>{
+      for (final entry in _sceneSelections.entries) entry.key: entry.value.name,
+    };
+    await showDialog<void>(context: context, barrierColor: Colors.black12, builder: (_) => _BuilderMaterialDialog(
+      viewport: _nativeViewport, selectedScene: selectedKey, assetNames: names,
+    ));
+  }
+
   Future<void> _saveCurrentDesign() async {
+    if (_printExportActive) return;
     final product = _selectedProduct;
     if (product == null) {
       _workspace.setBusy(false, status: 'Select a product before saving');
@@ -235,34 +410,70 @@ class _BuilderPageState extends State<BuilderPage> {
     }
   }
 
-  Future<void> _exportCurrentStl() async {
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
-    _workspace.setBusy(true, status: 'Baking current pose to STL…');
+  Future<void> _exportCurrentStl() => _runPrintExport('stl');
+
+  Future<void> _runPrintExport(String format, {bool repaired = false}) async {
+    if (_printExportActive || _workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
+    final product = _selectedProduct;
+    if (product == null || _sceneSelections.isEmpty) {
+      _workspace.setBusy(false,status:'Open a product and equip printable assets first.');
+      return;
+    }
+    _printExportActive = true;
+    _workspace.setBusy(true,status:'Checking export access…');
     try {
-      final result = await _persistence.exportCurrentStl(
-        productName: productName,
-        viewport: _nativeViewport,
+      final service = NativePrintExport();
+      final access = await service.checkAccess(product.id);
+      if (!mounted) return;
+      if (access.requiresCredits) {
+        final accepted = await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
+          title:Text('Export ${format.toUpperCase()} with Credits'),
+          content:Text('A new export costs ${access.cost} Credits. Available: ${access.available}. An identical previously completed export may be reused without another charge. Continue?'),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Export')),
+          ],
+        ));
+        if (accepted != true || !mounted) return;
+      }
+      final result = await service.export(
+        productId:product.id,productName:product.name,format:format,
+        access:access,viewport:_nativeViewport,repaired:repaired,
+        onProgress:(status){if(mounted)_workspace.setBusy(true,status:status);},
       );
       if (!mounted) return;
-      final validation = result.validation;
-      final quality = validation.watertight
-          ? 'Clean'
-          : 'Warnings: ${validation.connectedComponents} shells, '
-              '${validation.boundaryEdges} boundary, '
-              '${validation.nonManifoldEdges} non-manifold, '
-              '${validation.inconsistentWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            'STL saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
-    } on BuilderExportValidationException catch (error) {
+      _workspace.setBusy(false,status:'${format.toUpperCase()} saved · ${result.triangles} triangles');
+      await showDialog<void>(context:context,builder:(context)=>AlertDialog(
+        title:Text('${format.toUpperCase()} exported'),
+        content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          SelectableText(result.path),
+          const SizedBox(height:8),
+          Text(result.watertight?'Geometry validation passed.':'Geometry has topology warnings; check the slicer before printing.'),
+          if(access.requiresCredits) Text(result.charged==0?'Previously completed export reused.':'${result.charged} Credits charged.'),
+        ]),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Close')),
+          FilledButton(onPressed:() async {
+            try {
+              if(Platform.isWindows) {
+                await Process.start('explorer.exe',[File(result.path).parent.path],mode:ProcessStartMode.detached);
+              } else {
+                await launchUrl(Uri.directory(File(result.path).parent.path),mode:LaunchMode.externalApplication);
+              }
+            } catch (_) {}
+          },child:const Text('Open folder')),
+        ],
+      ));
+    } catch(error) {
       if (!mounted) return;
-      _workspace.setBusy(false, status: error.message);
-    } catch (_) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: 'STL export failed');
+      _workspace.setBusy(false,status:'Export failed: $error');
+      await showDialog<void>(context:context,builder:(context)=>AlertDialog(
+        title:const Text('Export could not finish'),content:SelectableText(error.toString()),
+        actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Close'))],
+      ));
+    } finally {
+      _printExportActive = false;
+      if(mounted && _workspace.busy) _workspace.setBusy(false,status:null);
     }
   }
 
@@ -293,6 +504,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _restoreCurrentDesign() async {
+    if (_printExportActive) return;
     final product = _selectedProduct;
     final cache = _assetCache;
     if (product == null || cache == null || _cloudData == null) {
@@ -337,6 +549,14 @@ class _BuilderPageState extends State<BuilderPage> {
       for (final item in saved.assets) {
         final choice = _savedChoice(item);
         if (choice == null) continue;
+        if (_isEditableText(choice)) {
+          final template=EditableTextTemplate(choice.metadata['curveText']);
+          final style=EditableTextStyle.fromJson(item.text??{},template.defaultText);
+          final rgb=item.text?['color'];
+          await _loadEditableText(choice,style,sceneKey:item.sceneKey,color:rgb is int?rgb:null);
+          selected??=choice;
+          continue;
+        }
         final local = await cache.getOrDownload(choice);
         await _nativeViewport.upsertLocalScene(
           sceneKey: item.sceneKey,
@@ -375,6 +595,9 @@ class _BuilderPageState extends State<BuilderPage> {
         });
       }
       _workspace.setRigVisible(_nativeRig.mode != BridgeRigMode.none);
+    if(_nativeRig.mode!=BridgeRigMode.none && _nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+      await _nativeViewport.refreshJointScreenPoints(_baseCharacterSceneKey);
+    }
       _workspace.setBusy(
         false,
         status: 'Design v5 restored · ${_sceneSelections.length} scenes',
@@ -386,6 +609,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _validateCurrentPrint() async {
+    if (_printExportActive) return;
     _workspace.setBusy(true, status: 'Validating printable geometry…');
     try {
       final report = await _persistence.validateCurrentPrint(
@@ -414,7 +638,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _repairAndExport() async {
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
+    if (_workspace.busy || _workspace.navigationLocked || _cloudLoading || _assetLoading) return;
     _workspace.setBusy(true, status: 'Previewing safe print repair…');
     try {
       final preview = await _persistence.previewSafeRepair(
@@ -497,81 +721,24 @@ class _BuilderPageState extends State<BuilderPage> {
       );
 
       if (!mounted || choice == null) return;
-      _workspace.setBusy(
-        true,
-        status: choice == 'stl'
-            ? 'Repairing baked geometry → STL…'
-            : 'Repairing baked geometry → 3MF…',
-      );
-
-      final result = choice == 'stl'
-          ? await _persistence.exportRepairedStl(
-              productName: productName,
-              viewport: _nativeViewport,
-            )
-          : await _persistence.exportRepaired3mf(
-              productName: productName,
-              viewport: _nativeViewport,
-            );
-
-      if (!mounted) return;
-      final repair = result.repair;
-      final quality = repair.watertight
-          ? 'Watertight'
-          : 'Warnings remain: ${repair.remainingShells} shells, '
-              '${repair.remainingBoundaryEdges} boundary, '
-              '${repair.remainingNonManifoldEdges} non-manifold, '
-              '${repair.remainingWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            'Repaired ${choice.toUpperCase()} saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
+      await _runPrintExport(choice, repaired: true);
     } catch (_) {
       if (!mounted) return;
       _workspace.setBusy(false, status: 'Safe repair/export failed');
     }
   }
 
-  Future<void> _exportCurrent3mf() async {
-    final productName = _selectedProduct?.name ?? 'fresh-builder';
-    _workspace.setBusy(true, status: 'Baking current pose to 3MF…');
-    try {
-      final result = await _persistence.exportCurrent3mf(
-        productName: productName,
-        viewport: _nativeViewport,
-      );
-      if (!mounted) return;
-      final validation = result.validation;
-      final quality = validation.watertight
-          ? 'Clean'
-          : 'Warnings: ${validation.connectedComponents} shells, '
-              '${validation.boundaryEdges} boundary, '
-              '${validation.nonManifoldEdges} non-manifold, '
-              '${validation.inconsistentWindingEdges} winding';
-      _workspace.setBusy(
-        false,
-        status:
-            '3MF saved · $quality · '
-            '${result.triangleCount} triangles',
-      );
-    } on BuilderExportValidationException catch (error) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: error.message);
-    } catch (_) {
-      if (!mounted) return;
-      _workspace.setBusy(false, status: '3MF export failed');
-    }
-  }
+  Future<void> _exportCurrent3mf() => _runPrintExport('3mf');
 
   Future<void> _setRigMode(BridgeRigMode mode) async {
+    if (_workspace.navigationLocked || _workspace.busy) return;
     await _nativeRig.setMode(mode);
     if (!mounted) return;
     _workspace.setRigVisible(_nativeRig.mode != BridgeRigMode.none);
   }
 
   Future<void> _setHandOpen(bool open) async {
+    if (_printExportActive) return;
     await _nativeRig.setHandOpen(open);
     if (_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
       final affected = await _nativeViewport.setSceneHandOpen(
@@ -602,6 +769,7 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _beginFkGesture() async {
+    if (_printExportActive) return;
     if (!_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) return;
     _workspace.beginPoseGesture();
     await _nativeRig.beginGesture();
@@ -821,18 +989,211 @@ class _BuilderPageState extends State<BuilderPage> {
         .toList(growable: false);
   }
 
+  void _openPoseCategory() {
+    final categories = _cloudNavigationCategories;
+    final index = categories.indexWhere((category) => category == null || category.type.toLowerCase() == 'pose' || category.slug.toLowerCase().contains('pose'));
+    if (index >= 0) _selectCategory(index);
+  }
+
   void _selectCategory(int index) {
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked || _workspace.busy || _printExportActive) return;
     setState(() {
       _selectedCategory = index;
-      _selectedAsset = null;
+      final category = _selectedCloudCategory;
+      final choices = category == null ? const <BuilderAssetChoice>[] : _sceneSelections.values.where((choice) =>
+        choice.asset.categoryId == category.id || choice.asset.categorySlug == category.slug);
+      _selectedAsset = choices.isEmpty ? null : choices.first;
+      if (['text','curve_text'].contains(category?.type.toLowerCase()) && (_selectedAsset == null || !_isEditableText(_selectedAsset!))) {
+        for(final asset in _visibleAssets) {
+          final variants=asset.variations.isEmpty ? <BuilderCloudVariation?>[null] : asset.variations;
+          for(final variant in variants) {
+            final candidate=BuilderAssetChoice(asset:asset,variation:variant);
+            if(_isEditableText(candidate)) { _selectedAsset=candidate; break; }
+          }
+          if(_selectedAsset!=null && _isEditableText(_selectedAsset!)) break;
+        }
+      }
       _cachedAsset = null;
       _assetError = null;
       _assetLoading = false;
     });
   }
 
+  Future<void> _applyPoseChoice(BuilderAssetChoice choice) async {
+    if (!_nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+      setState(()=>_assetError='Load a rigged base character first.');
+      return;
+    }
+    final previous=_selectedAsset;
+    setState(() { _assetLoading=true; _assetError=null; _selectedAsset=choice; _cachedAsset=null; });
+    _workspace.setBusy(true,status:'Applying ${choice.name}');
+    try {
+      final pose=jsonMap(choice.metadata['pose']);
+      if(pose['format']!='freshstl_pose_v1') {
+        throw const FormatException('This preset uses a file-based animation clip. Native clip sampling is not yet supported.');
+      }
+      final rotations=resolvePresetRotations(data:_cloudData,
+        jointNames:_nativeViewport.sceneJointNames(_baseCharacterSceneKey),pose:pose);
+      await _nativeRig.applyPreset(viewport:_nativeViewport,sceneKey:_baseCharacterSceneKey,
+        name:choice.name,rotations:rotations);
+      if(!mounted) return;
+      _workspace.setRigVisible(false);
+      _workspace.setBusy(false,status:'Pose: ${choice.name}');
+      _scheduleLocalAutosave();
+    } catch(error) {
+      if(!mounted) return;
+      setState((){_selectedAsset=previous; _assetError=error.toString();});
+      _workspace.setBusy(false,status:'Pose failed');
+    } finally {
+      if(mounted) setState(()=>_assetLoading=false);
+    }
+  }
+
+  bool _isEditableText(BuilderAssetChoice choice) => choice.asset.type == 'curve_text' || choice.metadata['curveText'] != null;
+
+  Future<void> _loadEditableText(BuilderAssetChoice choice, EditableTextStyle input, {String? sceneKey, int? color}) async {
+    final template=EditableTextTemplate(choice.metadata['curveText']);
+    final style=template.resolve(input);
+    final key=sceneKey??_nativeSceneKey(choice);
+    final same=_sceneSelections[key]?.selectionKey==choice.selectionKey && _nativeViewport.hasLoadedScene(key);
+    final previous=same?_nativeViewport.sceneTransform(key):null;
+    final previousSettings = same ? _nativeViewport.editableTextSettings[key] : null;
+    final previousColor = previousSettings?['color'];
+    final rgb=color??(previousColor is int?previousColor:template.color);
+    final mesh=template.build(style);
+    final dir=await (await getTemporaryDirectory()).createTemp('freshbuilder-text-');
+    try {
+      final file=File('${dir.path}${Platform.pathSeparator}text.glb');
+      await file.writeAsBytes(encodeEditableTextGlb(mesh,rgb),flush:true);
+      await _nativeViewport.upsertLocalScene(sceneKey:key,path:file.path,metersPerUnit:1);
+      if(!_nativeViewport.hasLoadedScene(key)) throw StateError('Editable text did not reach the viewport.');
+      _sceneSelections[key]=choice;
+      _nativeViewport.editableTextSettings[key]={...style.toJson(),'color':rgb};
+      if(previous!=null) await _nativeViewport.setSceneTransform(sceneKey:key,transform:previous);
+    } finally {try{await dir.delete(recursive:true);}catch(_){}}
+  }
+
+  bool get _textInspectorActive {
+    final category = _selectedCloudCategory;
+    final choice = _selectedAsset;
+    return ['text','curve_text'].contains(category?.type.toLowerCase()) ||
+        (choice != null && _isEditableText(choice));
+  }
+
+  BuilderAssetChoice? get _inspectedText {
+    final choice = _selectedAsset;
+    return choice != null && _isEditableText(choice) ? choice : null;
+  }
+
+  Widget _textInspector() {
+    final choice = _inspectedText;
+    return ListenableBuilder(
+      listenable: _workspace,
+      builder: (context, _) {
+        Widget editor;
+        if(choice == null) {
+          editor = const Padding(padding:EdgeInsets.all(16),child:Column(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Text settings',style:TextStyle(fontSize:19,fontWeight:FontWeight.w900)),
+              SizedBox(height:10),Text('Select an editable text variation from the asset list.'),
+            ]));
+        } else {
+          try {
+            final key=_nativeSceneKey(choice);
+            final template=EditableTextTemplate(choice.metadata['curveText']);
+            final equipped=_sceneSelections[key]?.selectionKey==choice.selectionKey && _nativeViewport.hasLoadedScene(key);
+            final saved=equipped ? _nativeViewport.editableTextSettings[key] : null;
+            editor=EditableTextPanel(
+              key:ValueKey(choice.selectionKey),
+              title:choice.name,template:template,
+              initial:EditableTextStyle.fromJson(saved??{},template.defaultText),
+              equipped:equipped,
+              enabled:!_workspace.busy&&!_workspace.navigationLocked&&!_cloudLoading&&!_assetLoading&&!_printExportActive,
+              onApply:(style)=>_applyTextSettings(choice,style),
+            );
+          }catch(error){
+            editor=Padding(padding:const EdgeInsets.all(16),child:Text('Text settings unavailable: $error'));
+          }
+        }
+        return ListView(
+          padding:const EdgeInsets.fromLTRB(10,10,12,12),
+          children:[
+            editor,
+            const SizedBox(height:12),
+            BuilderPersistenceActions(
+              onSave:()=>unawaited(_saveCurrentDesign()),
+              onRestore:()=>unawaited(_restoreCurrentDesign()),
+              onValidate:()=>unawaited(_validateCurrentPrint()),
+              onExportStl:()=>unawaited(_exportCurrentStl()),
+              onExport3mf:()=>unawaited(_exportCurrent3mf()),
+              onRepairExport:()=>unawaited(_repairAndExport()),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _applyTextSettings(BuilderAssetChoice choice, EditableTextStyle style) async {
+    if(_printExportActive||_workspace.busy||_workspace.navigationLocked||_assetLoading||_cloudLoading||
+       _selectedAsset?.selectionKey!=choice.selectionKey) {
+      throw StateError('Wait until the workspace is ready.');
+    }
+    setState(()=>_assetLoading=true);
+    _workspace.setBusy(true,status:'Building printable text…');
+    try {
+      await _loadEditableText(choice,style);
+      if(!mounted)return;
+      setState((){_selectedAsset=choice;_cachedAsset=null;_assetError=null;});
+      _workspace.setBusy(false,status:'Text updated · ${style.value}');
+      _scheduleLocalAutosave();
+    }catch(error){
+      if(mounted){setState(()=>_assetError=error.toString());_workspace.setBusy(false,status:'Text could not be applied');}
+      rethrow;
+    }finally{if(mounted)setState(()=>_assetLoading=false);}
+  }
+
+  Future<void> _preloadEditableText(BuilderCloudData data) async {
+    final occupied=<String>{};
+    for(final asset in data.assets.where((a)=>a.type=='curve_text')) {
+      if (!mounted) return;
+      final variants=asset.variations.isEmpty ? <BuilderCloudVariation?>[null] : asset.variations;
+      for(final variation in variants) {
+        final choice=BuilderAssetChoice(asset:asset,variation:variation);
+        final key=_nativeSceneKey(choice);
+        if(occupied.contains(key)||_sceneSelections.containsKey(key))continue;
+        try{
+          final template=EditableTextTemplate(choice.metadata['curveText']);
+          _workspace.setBusy(true,status:'Loading editable text…');
+          await _loadEditableText(choice,EditableTextStyle(value:template.defaultText));
+          occupied.add(key);
+          break;
+        }catch(error){NativeViewportController.traceLoadStage('Skipped editable text template: ${error.runtimeType}');}
+      }
+    }
+    if(mounted && occupied.isNotEmpty){_workspace.setBusy(false,status:'Editable text ready');_scheduleLocalAutosave();}
+    else if(mounted&&_workspace.busy){_workspace.setBusy(false,status:'Text templates unavailable');}
+  }
+
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
+    if (_printExportActive) return;
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
+    if (choice.asset.type == 'pose' || choice.asset.role == 'pose') {
+      await _applyPoseChoice(choice);
+      return;
+    }
+    if (_isEditableText(choice)) {
+      if (_workspace.busy || _printExportActive) return;
+      setState(() { _selectedAsset=choice; _assetError=null; _cachedAsset=null; });
+      return;
+    }
     final selectionKey = choice.selectionKey;
+    final existingKey = _nativeSceneKey(choice);
+    if (_sceneSelections[existingKey]?.selectionKey == selectionKey && _nativeViewport.hasLoadedScene(existingKey)) {
+      setState(() { _selectedAsset = choice; _assetError = null; });
+      return;
+    }
+    final previousChoice = _sceneSelections[existingKey];
     setState(() {
       _selectedAsset = choice;
       _cachedAsset = null;
@@ -841,26 +1202,28 @@ class _BuilderPageState extends State<BuilderPage> {
     });
     _workspace.setBusy(choice.asset.type != 'pose', status: 'Preparing ${choice.name}');
 
-    if (choice.asset.type == 'pose') {
-      return;
-    }
-
     final cache = _assetCache;
     if (cache == null) {
       if (!mounted) return;
       setState(() {
         _assetLoading = false;
         _assetError = 'Cloud asset cache is unavailable.';
+        _selectedAsset = previousChoice;
       });
+      _workspace.setBusy(false, status: 'Cloud cache unavailable');
       return;
     }
 
     try {
-      final local = await cache.getOrDownload(choice);
+      void progress(String status) {
+        if (mounted && _selectedAsset?.selectionKey == selectionKey && _workspace.status != status) {
+          _workspace.setBusy(true, status: status);
+        }
+      }
+      final local = await cache.getOrDownload(choice, onProgress: progress);
       if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
       setState(() {
         _cachedAsset = local;
-        _assetLoading = false;
       });
 
       _workspace.setBusy(true, status: 'Loading native scene');
@@ -869,8 +1232,18 @@ class _BuilderPageState extends State<BuilderPage> {
         sceneKey: nativeSceneKey,
         path: local.file.path,
         metersPerUnit: _metersPerUnit(choice),
+        onProgress: progress,
       );
+      if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
+      if (!_nativeViewport.hasLoadedScene(nativeSceneKey) || !_nativeViewport.textureAvailable) {
+        throw StateError('Asset did not reach the visible viewport.');
+      }
+      setState(() { _assetLoading = false; _cloudError = null; });
       _sceneSelections[nativeSceneKey] = choice;
+      _nativeViewport.editableTextSettings.remove(nativeSceneKey);
+      if (_nativeRig.snapshot?.preset.isNotEmpty == true && _nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
+        await _nativeRig.syncViewport(_nativeViewport,_baseCharacterSceneKey);
+      }
       _scheduleLocalAutosave();
 
       if (!mounted || _selectedAsset?.selectionKey != selectionKey) return;
@@ -888,6 +1261,8 @@ class _BuilderPageState extends State<BuilderPage> {
       setState(() {
         _assetLoading = false;
         _assetError = error.toString();
+        _selectedAsset = previousChoice;
+        _cachedAsset = null;
       });
       _workspace.setBusy(false, status: 'Asset failed');
     }
@@ -933,40 +1308,52 @@ class _BuilderPageState extends State<BuilderPage> {
     final choice = _selectedAsset;
     if (choice == null || choice.asset.type == 'pose') return null;
     final sceneKey = _nativeSceneKey(choice);
-    if (sceneKey == _baseCharacterSceneKey) return null;
+    if (_cloudLoading || _assetLoading || _sceneSelections[sceneKey]?.selectionKey != choice.selectionKey) return null;
     if (!_nativeViewport.hasLoadedScene(sceneKey)) return null;
     return sceneKey;
   }
 
+  String? _activeTransformSceneKey;
+
   void _beginSelectedAssetTransform() {
+    if (_printExportActive) return;
+    if (_workspace.busy || _workspace.navigationLocked) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
+    _activeTransformSceneKey = sceneKey;
     _workspace.beginAssetTransformGesture();
     _nativeViewport.beginSceneTransformGesture(sceneKey);
   }
 
   Future<void> _commitSelectedAssetTransform() async {
-    final sceneKey = _selectedTransformSceneKey;
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
     try {
       await _nativeViewport.commitSceneTransformGesture(sceneKey);
+    } catch (error) {
+      if (mounted) setState(() => _assetError = 'Transform failed: $error');
     } finally {
+      _activeTransformSceneKey = null;
       _workspace.commitAssetTransformGesture();
       _scheduleLocalAutosave();
     }
   }
 
   Future<void> _cancelSelectedAssetTransform() async {
-    final sceneKey = _selectedTransformSceneKey;
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
     try {
       await _nativeViewport.cancelSceneTransformGesture(sceneKey);
+    } catch (error) {
+      if (mounted) setState(() => _assetError = 'Transform cancellation failed: $error');
     } finally {
+      _activeTransformSceneKey = null;
       _workspace.cancelAssetTransformGesture();
     }
   }
 
   Future<void> _undoSelectedAssetTransform() async {
+    if (_printExportActive) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
     await _nativeViewport.undoSceneTransform(sceneKey);
@@ -974,25 +1361,22 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _redoSelectedAssetTransform() async {
+    if (_printExportActive) return;
     final sceneKey = _selectedTransformSceneKey;
     if (sceneKey == null) return;
     await _nativeViewport.redoSceneTransform(sceneKey);
     _scheduleLocalAutosave();
   }
 
-  Future<void> _updateSelectedAssetTransform(
-    NativeSceneTransform transform,
-  ) async {
-    final sceneKey = _selectedTransformSceneKey;
+  Future<void> _updateSelectedAssetTransform(NativeSceneTransform transform) async {
+    final sceneKey = _activeTransformSceneKey;
     if (sceneKey == null) return;
-    await _nativeViewport.setSceneTransform(
-      sceneKey: sceneKey,
-      transform: transform,
-    );
-    _workspace.setBusy(
-      false,
-      status: 'Asset transform updated',
-    );
+    try {
+      await _nativeViewport.setSceneTransform(sceneKey: sceneKey, transform: transform);
+    } catch (_) {
+      // The controller exposes sceneError. The gesture completion reports
+      // the failure once, rather than rebuilding the UI for each mouse event.
+    }
   }
 
   double _metersPerUnit(BuilderAssetChoice choice) {
@@ -1033,15 +1417,12 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Future<void> _openProduct(BuilderProductSummary product) async {
-    _autosave.cancel();
-    await _nativeRig.reset();
-    _workspace.cancelPoseGesture();
-    _workspace.setRigVisible(false);
-    await _nativeViewport.clearScenes();
-    _sceneSelections.clear();
+    if (_printExportActive) return;
+    if (_cloudLoading || _assetLoading || _workspace.navigationLocked || !mounted) return;
     setState(() {
       _selectedProduct = product;
       _cloudLoading = true;
+      _cloudData = null;
       _cloudError = null;
       _selectedCategory = 0;
       _selectedAsset = null;
@@ -1051,13 +1432,25 @@ class _BuilderPageState extends State<BuilderPage> {
     });
 
     try {
+      _autosave.cancel();
+      await _nativeRig.reset();
+      if (!mounted) return;
+      _workspace.cancelPoseGesture();
+      _workspace.setRigVisible(false);
+      await _nativeViewport.clearScenes();
+      if (!mounted) return;
+      _sceneSelections.clear();
       final data = await BuilderCloudRepository().loadBuilderData(product.id);
       if (!mounted || _selectedProduct?.id != product.id) return;
-      setState(() {
-        _cloudData = data;
-        _cloudLoading = false;
-      });
-      unawaited(_preloadBaseCharacter(data));
+      setState(() { _cloudData = data; });
+      if (data.assets.isEmpty) {
+        setState(() { _cloudLoading = false; _cloudError = 'This published product has no uploaded Builder assets yet.'; });
+        return;
+      }
+      await _preloadBaseCharacter(data);
+      if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadDefaultAssets(data);
+      if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadEditableText(data);
+      if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
       setState(() {
@@ -1083,12 +1476,19 @@ class _BuilderPageState extends State<BuilderPage> {
                   cloudReady: widget.cloudReady,
                   selectedProduct: _selectedProduct,
                   onProductSelected: _openProduct,
+                  onMaterials: _cloudLoading || _assetLoading || _selectedProduct == null ? null : _showMaterials,
                   rigController: _nativeRig,
                   onUndo: () => unawaited(_undoRig()),
                   onRedo: () => unawaited(_redoRig()),
                 ),
                 Expanded(
-                  child: compact
+                  child: widget.cloudReady && _selectedProduct == null
+                      ? Center(child: FilledButton.icon(
+                          onPressed: () => showBuilderLibrary(context, null, _openProduct),
+                          icon: const Icon(Icons.grid_view_rounded),
+                          label: const Text('Browse FreshSTL Builder products'),
+                        ))
+                      : compact
                       ? _mobileLayout()
                       : _wideLayout(desktop: desktop),
                 ),
@@ -1111,7 +1511,8 @@ class _BuilderPageState extends State<BuilderPage> {
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(10),
-            child: Stack(
+            child: Column(children: [
+              Expanded(child: Stack(
               children: [
                 Positioned.fill(
                   child: NativeViewportSurface(
@@ -1123,6 +1524,7 @@ class _BuilderPageState extends State<BuilderPage> {
                     rigController: _nativeRig,
                     workspaceController: _workspace,
                     rigSceneKey: _baseCharacterSceneKey,
+                    hideRig: _textInspectorActive,
                     ikChains: resolveIkChains(
                       data: _cloudData,
                       jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
@@ -1187,8 +1589,15 @@ class _BuilderPageState extends State<BuilderPage> {
                   right: 10,
                   top: 8,
                   child: ListenableBuilder(
-                    listenable: _workspace,
+                    listenable: Listenable.merge([_workspace, _nativeViewport]),
                     builder: (context, _) => CurrentBuilderViewControls(
+                      yaw: _nativeViewport.camera?.yaw ?? 0,
+                      pitch: _nativeViewport.camera?.pitch ?? 0,
+                      onZoom: (steps) => _nativeViewport.zoom(-steps, sensitivity: 0.18),
+                      onFit: () => unawaited(_nativeViewport.frameAllModels()),
+                      onPan: (dx, dy) => _nativeViewport.pan(dx, dy),
+                      panActive: _workspace.panActive,
+                      onTogglePan: _workspace.togglePan,
                       onView: (preset) {
                         _workspace.setViewPreset(preset.name);
                         unawaited(_nativeViewport.setViewPreset(preset.name));
@@ -1197,14 +1606,14 @@ class _BuilderPageState extends State<BuilderPage> {
                         _nativeViewport.orbit(dx, dy);
                         _workspace.markOrbit();
                       },
-                      disabled: _workspace.navigationLocked,
+                      disabled: _workspace.navigationLocked || _workspace.busy,
                     ),
                   ),
                 ),
-                if (!desktop)
+                if (!desktop && !_textInspectorActive)
                   Positioned(
-                    right: 10,
-                    top: 96,
+                    right: 92,
+                    top: 88,
                     child: ListenableBuilder(
                       listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
@@ -1233,7 +1642,8 @@ class _BuilderPageState extends State<BuilderPage> {
                   ),
                 Positioned(
                   left: 16,
-                  bottom: _cloudData == null ? 14 : 168,
+                  bottom: 12,
+                  right: 16,
                   child: BuilderViewportStatus(
                     controller: _workspace,
                     nativeController: _nativeViewport,
@@ -1242,26 +1652,24 @@ class _BuilderPageState extends State<BuilderPage> {
                     cacheHit: _cachedAsset?.cacheHit,
                   ),
                 ),
-                if (_cloudData != null)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: CloudAssetDock(
-                      title: _selectedCloudCategory?.name ?? 'Pose',
-                      assets: _visibleAssets,
-                      selectedSelectionKey: _selectedAsset?.selectionKey,
-                      onSelected: _selectAsset,
-                    ),
-                  ),
               ],
-            ),
+            )),
+            if (_cloudData != null) ...[
+              const SizedBox(height: 10),
+              CloudAssetDock(
+                title: _selectedCloudCategory?.name ?? 'Pose',
+                assets: _visibleAssets,
+                selectedSelectionKey: _selectedAsset?.selectionKey,
+                onSelected: _selectAsset,
+              ),
+            ],
+            ]),
           ),
         ),
-        if (desktop)
+        if (desktop || _textInspectorActive)
           SizedBox(
-            width: 332,
-            child: _RigPanel(
+            width: desktop ? 310 : 280,
+            child: _textInspectorActive ? _textInspector() : _RigPanel(
               rigController: _nativeRig,
               onModeChanged: (mode) => unawaited(_setRigMode(mode)),
               workspace: _workspace,
@@ -1278,6 +1686,7 @@ class _BuilderPageState extends State<BuilderPage> {
                 jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
               ),
               boneConstraints: resolveRigBoneConstraints(data: _cloudData),
+              onOpenPoses: _openPoseCategory,
               onOpenHand: () => unawaited(_setHandOpen(true)),
               onCloseHand: () => unawaited(_setHandOpen(false)),
               onSaveDesign: () => unawaited(_saveCurrentDesign()),
@@ -1293,18 +1702,27 @@ class _BuilderPageState extends State<BuilderPage> {
   }
 
   Widget _mobileLayout() {
+    if (!_textInspectorActive) return _mobileViewportLayout();
+    return LayoutBuilder(builder:(context,constraints)=>Column(children:[
+      Expanded(child:_mobileViewportLayout()),
+      SizedBox(height:constraints.maxHeight*.42,child:_textInspector()),
+    ]));
+  }
+
+  Widget _mobileViewportLayout() {
     return Stack(
       children: [
         Positioned.fill(
           child: NativeViewportSurface(
             nativeController: _nativeViewport,
             workspaceController: _workspace,
-            allowDirectOrbit: false,
+            allowDirectOrbit: true,
             child: BuilderViewport(
             nativeController: _nativeViewport,
             rigController: _nativeRig,
             workspaceController: _workspace,
             rigSceneKey: _baseCharacterSceneKey,
+                    hideRig: _textInspectorActive,
             ikChains: resolveIkChains(
               data: _cloudData,
               jointNames: _nativeViewport.sceneJointNames(_baseCharacterSceneKey),
@@ -1366,8 +1784,15 @@ class _BuilderPageState extends State<BuilderPage> {
           right: 8,
           top: 8,
           child: ListenableBuilder(
-            listenable: _workspace,
+            listenable: Listenable.merge([_workspace, _nativeViewport]),
             builder: (context, _) => CurrentBuilderViewControls(
+              yaw: _nativeViewport.camera?.yaw ?? 0,
+              pitch: _nativeViewport.camera?.pitch ?? 0,
+              onZoom: (steps) => _nativeViewport.zoom(-steps, sensitivity: 0.18),
+              onFit: () => unawaited(_nativeViewport.frameAllModels()),
+              onPan: (dx, dy) => _nativeViewport.pan(dx, dy),
+              panActive: _workspace.panActive,
+              onTogglePan: _workspace.togglePan,
               onView: (preset) {
                 _workspace.setViewPreset(preset.name);
                 unawaited(_nativeViewport.setViewPreset(preset.name));
@@ -1376,13 +1801,14 @@ class _BuilderPageState extends State<BuilderPage> {
                 _nativeViewport.orbit(dx, dy);
                 _workspace.markOrbit();
               },
-              disabled: _workspace.navigationLocked,
+              disabled: _workspace.navigationLocked || _workspace.busy,
             ),
           ),
         ),
+        if (!_textInspectorActive)
         Positioned(
-          right: 8,
-          top: 94,
+          right: 90,
+          top: 88,
           child: ListenableBuilder(
             listenable: Listenable.merge([_workspace, _nativeRig]),
                       builder: (context, _) => CurrentBuilderRigRail(
@@ -1455,15 +1881,11 @@ class _BuilderPageState extends State<BuilderPage> {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
-    required this.onToggleTheme,
-    required this.cloudReady,
-    required this.selectedProduct,
-    required this.onProductSelected,
-    required this.rigController,
-    required this.onUndo,
-    required this.onRedo,
+    required this.onToggleTheme, required this.cloudReady,
+    required this.selectedProduct, required this.onProductSelected,
+    required this.rigController, required this.onUndo, required this.onRedo,
+    required this.onMaterials,
   });
-
   final VoidCallback onToggleTheme;
   final bool cloudReady;
   final BuilderProductSummary? selectedProduct;
@@ -1471,224 +1893,65 @@ class _TopBar extends StatelessWidget {
   final NativeRigController rigController;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
+  final VoidCallback? onMaterials;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: rigController,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) {
-        final desktop = constraints.maxWidth >= 1120;
-        final height = desktop ? 66.0 : 58.0;
-
+      builder: (context, _) => LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 850;
         return Container(
-          height: height,
-          padding: EdgeInsets.symmetric(horizontal: desktop ? 16 : 10),
-          decoration: BoxDecoration(
-            color: colors.surface.withValues(alpha: 0.96),
-            border: Border(
-              bottom: BorderSide(color: Theme.of(context).dividerColor),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.055),
-                blurRadius: 30,
-                offset: const Offset(0, 10),
-              ),
+          height: 60,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: colors.surface,
+            border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor))),
+          child: Row(children: [
+            Container(width: 36, height: 36,
+              decoration: BoxDecoration(color: colors.primaryContainer,
+                borderRadius: BorderRadius.circular(10)),
+              child: const Builder3DIcon('view-cube', size: 30)),
+            if (wide) ...[
+              const SizedBox(width: 10),
+              const Text('FreshBuilder', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 16),
+              const SizedBox(height: 26, child: VerticalDivider(width: 1)),
+              const SizedBox(width: 16),
             ],
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: desktop ? 230 : 132,
-                child: Row(
-                  children: [
-                    Container(
-                      width: desktop ? 40 : 34,
-                      height: desktop ? 40 : 34,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: colors.primary.withValues(alpha: 0.10),
-                        border: Border.all(
-                          color: colors.primary.withValues(alpha: 0.46),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.primary.withValues(alpha: 0.18),
-                            blurRadius: 18,
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.view_in_ar_rounded,
-                        size: desktop ? 22 : 19,
-                        color: colors.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          RichText(
-                            maxLines: 1,
-                            text: TextSpan(
-                              style: TextStyle(
-                                fontSize: desktop ? 20 : 16,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.6,
-                                color: colors.onSurface,
-                              ),
-                              children: [
-                                const TextSpan(text: 'Fresh'),
-                                TextSpan(
-                                  text: 'STL',
-                                  style: TextStyle(color: colors.primary),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (desktop)
-                            Text(
-                              'POSE · CUSTOMIZE · PRINT',
-                              style: TextStyle(
-                                fontSize: 6.5,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 2.1,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (desktop)
-                Expanded(
-                  child: Center(
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.86),
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(color: Theme.of(context).dividerColor),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _HeaderModeChip(
-                            label: 'Builder',
-                            icon: Icons.view_in_ar_rounded,
-                            active: true,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Product',
-                            icon: Icons.inventory_2_outlined,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Render',
-                            icon: Icons.image_outlined,
-                          ),
-                          const _HeaderModeChip(
-                            label: 'Export',
-                            icon: Icons.download_rounded,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else
-                const Spacer(),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _HeaderIconButton(
-                    icon: Icons.undo_rounded,
-                    tooltip: 'Undo',
-                    onPressed: rigController.canUndo ? onUndo : null,
-                  ),
-                  _HeaderIconButton(
-                    icon: Icons.redo_rounded,
-                    tooltip: 'Redo',
-                    onPressed: rigController.canRedo ? onRedo : null,
-                  ),
-                  _HeaderIconButton(
-                    icon: Icons.brightness_6_rounded,
-                    tooltip: 'Theme',
-                    onPressed: onToggleTheme,
-                  ),
-                  if (desktop || constraints.maxWidth >= 430)
-                    CloudProductPickerButton(
-                      cloudReady: cloudReady,
-                      selectedProduct: selectedProduct,
-                      onSelected: onProductSelected,
-                    ),
-                  CloudAccountButton(cloudReady: cloudReady),
-                ],
-              ),
-            ],
-          ),
+            const SizedBox(width: 8),
+            Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(selectedProduct?.name ?? 'Product library', maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                if (wide) Text(selectedProduct == null ? 'Choose a model to customize' : 'Builder workspace',
+                  style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant)),
+              ])),
+            if (wide) ...[
+              OutlinedButton.icon(onPressed: cloudReady
+                ? () => showBuilderLibrary(context, selectedProduct, onProductSelected) : null,
+                icon: const Icon(Icons.grid_view_rounded, size: 17),
+                label: const Text('Library')),
+              const SizedBox(width: 12),
+            ] else CloudProductPickerButton(cloudReady: cloudReady,
+              selectedProduct: selectedProduct, onSelected: onProductSelected),
+            if (wide) ...[
+              OutlinedButton.icon(onPressed: onMaterials, icon: const Icon(Icons.palette_outlined, size: 18),
+                label: const Text('Colors & Material')),
+              const SizedBox(width: 8),
+            ] else _HeaderIconButton(icon: Icons.palette_outlined, tooltip: 'Colors & Material', onPressed: onMaterials),
+            _HeaderIconButton(icon: Icons.undo_rounded, tooltip: 'Undo pose',
+              onPressed: rigController.canUndo ? onUndo : null),
+            _HeaderIconButton(icon: Icons.redo_rounded, tooltip: 'Redo pose',
+              onPressed: rigController.canRedo ? onRedo : null),
+            _HeaderIconButton(icon: Theme.of(context).brightness == Brightness.dark
+              ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              tooltip: 'Switch light / dark theme', onPressed: onToggleTheme),
+            CloudAccountButton(cloudReady: cloudReady),
+          ]),
         );
-        },
-      ),
-    );
-  }
-}
-
-class _HeaderModeChip extends StatelessWidget {
-  const _HeaderModeChip({
-    required this.label,
-    required this.icon,
-    this.active = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      height: 44,
-      constraints: const BoxConstraints(minWidth: 108),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        gradient: active
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  colors.primary.withValues(alpha: 0.92),
-                  colors.primary,
-                ],
-              )
-            : null,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: active ? Colors.white : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w900,
-              color: active ? Colors.white : colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+      }),
     );
   }
 }
@@ -1748,6 +2011,7 @@ class _RigPanel extends StatelessWidget {
     required this.sceneKey,
     required this.ikChains,
     required this.boneConstraints,
+    required this.onOpenPoses,
     required this.onOpenHand,
     required this.onCloseHand,
     required this.onSaveDesign,
@@ -1771,6 +2035,7 @@ class _RigPanel extends StatelessWidget {
   final String sceneKey;
   final List<IkChainBinding> ikChains;
   final Map<String, RigBoneConstraintBinding> boneConstraints;
+  final VoidCallback onOpenPoses;
   final VoidCallback onOpenHand;
   final VoidCallback onCloseHand;
   final VoidCallback onSaveDesign;
@@ -1785,26 +2050,16 @@ class _RigPanel extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: 0.985),
-        border: Border(
-          left: BorderSide(color: Theme.of(context).dividerColor),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 42,
-            offset: const Offset(-14, 0),
-          ),
-        ],
+        color: colors.surfaceContainerLowest,
       ),
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(10,10,12,12),
         children: [
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(20),
+              gradient: LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:Theme.of(context).brightness==Brightness.light ? const [Color(0xffffffff),Color(0xfff7f6ff)] : [colors.surface,colors.surfaceContainerLowest]),
+              borderRadius: BorderRadius.circular(21),
               border: Border.all(
                 color: colors.primary.withValues(alpha: 0.18),
               ),
@@ -1825,19 +2080,19 @@ class _RigPanel extends StatelessWidget {
                     const Text(
                       'Pose & Rig',
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 19,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       mode == BridgeRigMode.none
-                          ? 'Rig controls'
+                          ? (jointNames.isEmpty ? 'CHECKING RIG' : '● RIG READY')
                           : '${mode.name.toUpperCase()} active',
                       style: TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.3,
                         color: colors.onSurfaceVariant,
                       ),
                     ),
@@ -1845,9 +2100,9 @@ class _RigPanel extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest.withValues(alpha: 0.38),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Theme.of(context).dividerColor),
+                        color: Theme.of(context).brightness==Brightness.light ? const Color(0xfff5f3ff) : colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(15),
+                        border: Border.all(color: colors.primary.withValues(alpha:.12)),
                       ),
                       child: Row(
                         children: [
@@ -1876,32 +2131,28 @@ class _RigPanel extends StatelessWidget {
                     const SizedBox(height: 12),
                     InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () {},
+                      onTap: onOpenPoses,
                       child: Container(
-                        minHeight: 52,
+                        constraints: const BoxConstraints(minHeight: 62),
                         padding: const EdgeInsets.all(7),
                         decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest.withValues(alpha: 0.24),
+                          color: colors.surface,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: Theme.of(context).dividerColor),
                         ),
                         child: Row(
                           children: [
                             Container(
-                              width: 38,
-                              height: 38,
+                              width: 44,
+                              height: 44,
                               decoration: BoxDecoration(
                                 color: colors.primary.withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(9),
                               ),
-                              child: Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 17,
-                                color: colors.primary,
-                              ),
+                              child: const Center(child: Builder3DIcon('poses',size:32)),
                             ),
                             const SizedBox(width: 9),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -1915,8 +2166,9 @@ class _RigPanel extends StatelessWidget {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Default',
-                                    style: TextStyle(
+                                    rigController.snapshot?.presetName ?? 'Default',
+                                    maxLines:1,overflow:TextOverflow.ellipsis,
+                                    style: const TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w900,
                                     ),
@@ -2565,10 +2817,11 @@ class _SegmentRigButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        height: 36,
+        height: 40,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? colors.primary : Colors.transparent,
+          gradient: selected ? const LinearGradient(colors:[Color(0xff7c3aed),Color(0xff8b5cf6)]) : null,
+          color: selected ? null : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
           boxShadow: selected
               ? [
@@ -2582,9 +2835,9 @@ class _SegmentRigButton extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: FontWeight.w900,
-            color: selected ? Colors.white : colors.onSurfaceVariant,
+            color: selected ? colors.onPrimary : colors.onSurfaceVariant,
           ),
         ),
       ),
@@ -2611,11 +2864,11 @@ class _HandStateButton extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        minHeight: 58,
+        constraints: const BoxConstraints(minHeight: 76),
         decoration: BoxDecoration(
           color: selected
               ? colors.primary.withValues(alpha: 0.16)
-              : colors.surfaceContainerHighest.withValues(alpha: 0.20),
+              : colors.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: selected
@@ -2626,18 +2879,12 @@ class _HandStateButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              label == 'Open'
-                  ? Icons.pan_tool_alt_rounded
-                  : Icons.back_hand_outlined,
-              size: 19,
-              color: selected ? colors.primary : colors.onSurfaceVariant,
-            ),
+            const Builder3DIcon('pan',size:29),
             const SizedBox(height: 4),
             Text(
               label,
               style: TextStyle(
-                fontSize: 9,
+                fontSize: 11,
                 fontWeight: FontWeight.w900,
                 color: selected ? colors.primary : colors.onSurfaceVariant,
               ),
@@ -2667,8 +2914,10 @@ class BuilderViewport extends StatelessWidget {
     this.assetCacheHit,
     this.assetLoading = false,
     this.assetError,
+    this.hideRig = false,
   });
 
+  final bool hideRig;
   final NativeViewportController nativeController;
   final NativeRigController rigController;
   final BuilderWorkspaceController workspaceController;
@@ -2689,18 +2938,18 @@ class BuilderViewport extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([nativeController, rigController]),
+      listenable: Listenable.merge([nativeController, rigController, workspaceController]),
       builder: (context, _) {
         final textureId = nativeController.textureId;
-        final rigMode = rigController.mode;
+        final rigMode = hideRig ? BridgeRigMode.none : rigController.mode;
 
         return ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF090B19)
-                  : const Color(0xFFF7F7FB),
+                  ? const Color(0xFF101219)
+                  : const Color(0xFFF2F4F8),
               border: Border.all(color: Theme.of(context).dividerColor),
               borderRadius: BorderRadius.circular(18),
             ),
@@ -2709,6 +2958,8 @@ class BuilderViewport extends StatelessWidget {
               children: [
                 if (textureId != null)
                   FreshBuilderTextureView(textureId: textureId)
+                else if (nativeController.frameImage != null)
+                  RawImage(image: nativeController.frameImage, fit: BoxFit.fill, filterQuality: FilterQuality.medium)
                 else
                   CustomPaint(
                     painter: _ViewportPainter(
@@ -2742,31 +2993,32 @@ class BuilderViewport extends StatelessWidget {
                     sceneKey: rigSceneKey,
                     chains: ikChains,
                   ),
-                if (nativeController.textureError != null)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: IgnorePointer(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.errorContainer.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'Native texture unavailable · using Flutter fallback',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            color: colors.onErrorContainer,
-                          ),
-                        ),
-                      ),
+                if (cloudLoading || assetLoading || nativeController.initializing)
+                  Center(child: IgnorePointer(child: Card(child: Padding(
+                    padding: const EdgeInsets.all(18), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                      const SizedBox(height: 12),
+                      const Text('Loading 3D workspace'),
+                      const SizedBox(height: 6),
+                      Text(workspaceController.status ?? 'Starting renderer…',
+                        textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
+                    ]),
+                  )))),
+                if (!cloudLoading && !assetLoading &&
+                    (cloudError != null || assetError != null || nativeController.error != null ||
+                     nativeController.sceneError != null || nativeController.textureError != null))
+                  Positioned(left: 12, right: 12, top: 8,
+                    child: Material(color: colors.errorContainer, borderRadius: BorderRadius.circular(10),
+                      child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+                        Icon(Icons.error_outline, color: colors.onErrorContainer, size: 19),
+                        const SizedBox(width: 9),
+                        Expanded(child: SelectableText(
+                          cloudError ?? assetError ?? nativeController.error ??
+                          nativeController.sceneError ?? nativeController.textureError ?? '',
+                          maxLines: 4,
+                          style: TextStyle(fontSize: 12, color: colors.onErrorContainer),
+                        )),
+                      ])),
                     ),
                   ),
               ],
@@ -2799,6 +3051,7 @@ class _RigIkOverlay extends StatefulWidget {
 
 class _RigIkOverlayState extends State<_RigIkOverlay> {
   IkChainBinding? _activeChain;
+  bool _dragPole = false;
   ({double x, double y, double z})? _target;
   ({double x, double y, double z})? _pole;
   double _pendingDx = 0;
@@ -2806,7 +3059,9 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
   Future<void>? _dragFlush;
   Future<void>? _startFuture;
 
-  void _beginDrag(IkChainBinding chain) {
+  void _beginDrag(IkChainBinding chain, {bool pole = false}) {
+    if (_activeChain != null || widget.workspaceController.navigationLocked) return;
+    _dragPole = pole;
     final future = _startDrag(chain);
     _startFuture = future;
     unawaited(
@@ -2841,7 +3096,9 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
     );
 
     if (!mounted || upper == null || lower == null || end == null) {
-      await _cancelDrag();
+      await widget.rigController.cancelGesture(viewport:widget.nativeController,sceneKey:widget.sceneKey);
+      widget.workspaceController.cancelPoseGesture();
+      _activeChain=null;
       return;
     }
 
@@ -2856,6 +3113,14 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       y: upper.y + direction.$2 * reach,
       z: upper.z + direction.$3 * reach,
     );
+    for(final saved in widget.rigController.snapshot?.ik ?? const <BridgeIkTarget>[]) {
+      if(saved.effector==chain.effector) {
+        _target=(x:saved.target.x,y:saved.target.y,z:saved.target.z);
+        _pole=(x:saved.pole.x,y:saved.pole.y,z:saved.pole.z);
+        break;
+      }
+    }
+    if(mounted) setState(() {});
     _ensureDragFlush();
   }
 
@@ -2914,20 +3179,17 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _pendingDy = 0;
 
       final worldDelta =
-          await widget.nativeController.sceneJointScreenDragDelta(
-        sceneKey: widget.sceneKey,
-        bone: chain.end,
-        deltaX: dx,
-        deltaY: dy,
+          await widget.nativeController.screenDragWorldDeltaAt(
+        x: _dragPole?pole.x:target.x,y:_dragPole?pole.y:target.y,z:_dragPole?pole.z:target.z,
+        deltaX:dx,deltaY:dy,
       );
       if (worldDelta == null || _activeChain != chain) continue;
 
-      final nextTarget = (
-        x: target.x + worldDelta.x,
-        y: target.y + worldDelta.y,
-        z: target.z + worldDelta.z,
-      );
+      final nextTarget = _dragPole ? target : (x:target.x+worldDelta.x,y:target.y+worldDelta.y,z:target.z+worldDelta.z);
+      final nextPole = _dragPole ? (x:pole.x+worldDelta.x,y:pole.y+worldDelta.y,z:pole.z+worldDelta.z) : pole;
       _target = nextTarget;
+      _pole = nextPole;
+      if(mounted) setState(() {});
 
       widget.rigController.updateIkTarget(
         viewport: widget.nativeController,
@@ -2939,17 +3201,19 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
         targetX: nextTarget.x,
         targetY: nextTarget.y,
         targetZ: nextTarget.z,
-        poleX: pole.x,
-        poleY: pole.y,
-        poleZ: pole.z,
+        poleX: nextPole.x,
+        poleY: nextPole.y,
+        poleZ: nextPole.z,
       );
     }
   }
 
   Future<void> _endDrag() async {
-    await _startFuture;
-    await _flushPendingDrag();
+    if (_activeChain == null) return;
     try {
+      await _startFuture;
+      if (_activeChain == null) return;
+      await _flushPendingDrag();
       await widget.rigController.commitGesture();
       await widget.nativeController.refreshJointScreenPoints(
         widget.sceneKey,
@@ -2959,17 +3223,20 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _activeChain = null;
       _target = null;
       _pole = null;
+      if(mounted) setState(() {});
       _pendingDx = 0;
       _pendingDy = 0;
     }
   }
 
   Future<void> _cancelDrag() async {
+    if (_activeChain == null) return;
     _pendingDx = 0;
     _pendingDy = 0;
-    await _startFuture;
-    await _dragFlush;
     try {
+      await _startFuture;
+      await _dragFlush;
+      if (_activeChain == null) return;
       await widget.rigController.cancelGesture(
         viewport: widget.nativeController,
         sceneKey: widget.sceneKey,
@@ -2979,12 +3246,13 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
       _activeChain = null;
       _target = null;
       _pole = null;
+      if(mounted) setState(() {});
     }
   }
 
   @override
   void dispose() {
-    if (widget.workspaceController.navigationLocked) {
+    if (_activeChain != null && widget.workspaceController.navigationLocked) {
       widget.workspaceController.cancelPoseGesture();
     }
     super.dispose();
@@ -3003,8 +3271,6 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
           in widget.nativeController.sceneJointScreenPoints(widget.sceneKey))
         if (point.visible) point.bone: point,
     };
-    final colors = Theme.of(context).colorScheme;
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final logicalSize = Size(
@@ -3016,28 +3282,58 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
         final scaleY =
             constraints.maxHeight / widget.nativeController.physicalHeight;
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final chain in widget.chains)
-              if (byBone[chain.end] != null)
-                _IkEffectorHandle(
-                  label: chain.effector,
-                  x: byBone[chain.end]!.x * scaleX,
-                  y: byBone[chain.end]!.y * scaleY,
-                  selected:
-                      widget.rigController.selectedEffector == chain.effector,
-                  accent: colors.primary,
-                  onTap: () => unawaited(
-                    widget.rigController.selectEffector(chain.effector),
-                  ),
-                  onPanStart: () => _beginDrag(chain),
-                  onPanUpdate: (delta) => _queueDrag(delta, logicalSize),
-                  onPanEnd: () => unawaited(_endDrag()),
-                  onPanCancel: () => unawaited(_cancelDrag()),
-                ),
-          ],
-        );
+        final links=<({Offset a,Offset b,Color color,bool dashed})>[];
+        final handles=<Widget>[];
+        Offset at(NativeJointScreenPoint p)=>Offset(p.x*scaleX,p.y*scaleY);
+        Offset? projected(({double x,double y,double z}) p) {
+          final q=widget.nativeController.projectWorldPointLocal(x:p.x,y:p.y,z:p.z);
+          return q!=null&&q.visible?Offset(q.x*scaleX,q.y*scaleY):null;
+        }
+        for(final chain in widget.chains) {
+          final end=byBone[chain.end],lower=byBone[chain.lower],upper=byBone[chain.upper];
+          if(end==null) continue;
+          final selected=widget.rigController.selectedEffector==chain.effector || _activeChain==chain;
+          final color=_rigLimbColor(chain.effector);
+          if(upper!=null&&lower!=null) links.add((a:at(upper),b:at(lower),color:color,dashed:false));
+          if(lower!=null) links.add((a:at(lower),b:at(end),color:color,dashed:false));
+          ({double x,double y,double z})? targetWorld,poleWorld;
+          for(final saved in widget.rigController.snapshot?.ik ?? const <BridgeIkTarget>[]) {
+            if(saved.effector==chain.effector) {
+              targetWorld=(x:saved.target.x,y:saved.target.y,z:saved.target.z);
+              poleWorld=(x:saved.pole.x,y:saved.pole.y,z:saved.pole.z);
+              break;
+            }
+          }
+          if(_activeChain==chain) {targetWorld=_target??targetWorld;poleWorld=_pole??poleWorld;}
+          if(poleWorld==null&&upper!=null&&lower!=null) {
+            final u=(x:upper.worldX,y:upper.worldY,z:upper.worldZ);
+            final m=(x:lower.worldX,y:lower.worldY,z:lower.worldZ);
+            final e=(x:end.worldX,y:end.worldY,z:end.worldZ);
+            final reach=math.max(_distance3(u,m)+_distance3(m,e),.001);
+            final dir=_normalizedPole(chain.poleDirection);
+            poleWorld=(x:u.x+dir.$1*reach,y:u.y+dir.$2*reach,z:u.z+dir.$3*reach);
+          }
+          final target=targetWorld==null?at(end):projected(targetWorld)??at(end);
+          if((target-at(end)).distance>3) links.add((a:at(end),b:target,color:color,dashed:true));
+          handles.add(_IkEffectorHandle(key:ValueKey('ik-target-${chain.effector}'),label:chain.effector,
+            x:target.dx,y:target.dy,selected:selected,accent:color,
+            onTap:()=>unawaited(widget.rigController.selectEffector(chain.effector)),
+            onPanStart:()=>_beginDrag(chain),onPanUpdate:(d)=>_queueDrag(d,logicalSize),
+            onPanEnd:()=>unawaited(_endDrag()),onPanCancel:()=>unawaited(_cancelDrag())));
+          final polePoint=poleWorld==null?null:projected(poleWorld);
+          if(selected&&polePoint!=null&&lower!=null) {
+            links.add((a:at(lower),b:polePoint,color:color,dashed:true));
+            handles.add(_IkEffectorHandle(key:ValueKey('ik-pole-${chain.effector}'),label:'${chain.effector} pole',
+              x:polePoint.dx,y:polePoint.dy,selected:true,accent:color,pole:true,
+              onTap:()=>unawaited(widget.rigController.selectEffector(chain.effector)),
+              onPanStart:()=>_beginDrag(chain,pole:true),onPanUpdate:(d)=>_queueDrag(d,logicalSize),
+              onPanEnd:()=>unawaited(_endDrag()),onPanCancel:()=>unawaited(_cancelDrag())));
+          }
+        }
+        return Stack(fit:StackFit.expand,children:[
+          IgnorePointer(child:CustomPaint(painter:_IkChainPainter(links))),
+          ...handles,
+        ]);
       },
     );
   }
@@ -3064,6 +3360,8 @@ class _RigIkOverlayState extends State<_RigIkOverlay> {
 
 class _IkEffectorHandle extends StatelessWidget {
   const _IkEffectorHandle({
+    super.key,
+    this.pole = false,
     required this.label,
     required this.x,
     required this.y,
@@ -3076,6 +3374,7 @@ class _IkEffectorHandle extends StatelessWidget {
     required this.onPanCancel,
   });
 
+  final bool pole;
   final String label;
   final double x;
   final double y;
@@ -3089,7 +3388,7 @@ class _IkEffectorHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = selected ? 28.0 : 23.0;
+    final size = pole ? 34.0 : selected ? 40.0 : 34.0;
     return Positioned(
       left: x - size / 2,
       top: y - size / 2,
@@ -3104,34 +3403,42 @@ class _IkEffectorHandle extends StatelessWidget {
           onPanUpdate: (details) => onPanUpdate(details.delta),
           onPanEnd: (_) => onPanEnd(),
           onPanCancel: onPanCancel,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: selected
-                  ? accent
-                  : accent.withValues(alpha: 0.22),
-              border: Border.all(
-                color: selected ? Colors.white : accent,
-                width: selected ? 2.4 : 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: accent.withValues(alpha: selected ? 0.42 : 0.2),
-                  blurRadius: selected ? 14 : 8,
-                ),
-              ],
+          child: Center(child: Transform.rotate(angle:pole?math.pi/4:0,
+            child: Container(width:pole?19:30,height:pole?19:30,
+              decoration:BoxDecoration(color:accent.withValues(alpha:selected ? .95 : .78),
+                borderRadius:BorderRadius.circular(pole?2:6),
+                border:Border.all(color:Colors.white,width:2),
+                boxShadow:const [BoxShadow(color:Colors.black45,blurRadius:4)]),
+              child:Transform.rotate(angle:pole?-math.pi/4:0,child:Icon(
+                pole?Icons.adjust_rounded:Icons.open_with_rounded,color:Colors.white,size:pole?12:19)),
             ),
-            child: Icon(
-              Icons.open_with_rounded,
-              size: selected ? 15 : 12,
-              color: selected ? Colors.white : accent,
-            ),
-          ),
+          )),
         ),
       ),
     );
   }
+}
+
+class _IkChainPainter extends CustomPainter {
+  _IkChainPainter(this.links);
+  final List<({Offset a,Offset b,Color color,bool dashed})> links;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final link in links) {
+      final delta=link.b-link.a,length=delta.distance;
+      if(length<1)continue;
+      final paint=Paint()..color=link.color..strokeWidth=link.dashed?2.0:3.0..strokeCap=StrokeCap.round;
+      if(!link.dashed) {
+        canvas.drawLine(link.a,link.b,Paint()..color=const Color(0xff172033).withValues(alpha:.65)..strokeWidth=5..strokeCap=StrokeCap.round);
+        canvas.drawLine(link.a,link.b,paint);
+      } else {
+        final unit=delta/length;
+        for(double x=0;x<length;x+=10) canvas.drawLine(link.a+unit*x,link.a+unit*math.min(x+5,length),paint);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _IkChainPainter oldDelegate)=>true;
 }
 
 class _FkGizmoOverlay extends StatefulWidget {
@@ -3174,8 +3481,8 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
   Future<void> _start(String axis) async {
     final bone = widget.rigController.selectedBone;
     if (bone == null) return;
-    _axis = axis;
-    _delta = 0;
+    if (widget.workspaceController.navigationLocked) return;
+    setState(() { _axis = axis; _delta = 0; });
     _base = widget.rigController.selectedFkRotation ??
         const BridgeEuler(x: 0, y: 0, z: 0);
     widget.workspaceController.beginPoseGesture();
@@ -3188,11 +3495,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
     final base = _base;
     if (bone == null || axis == null || base == null) return;
 
-    final movement = axis == 'y'
-        ? -details.delta.dy
-        : axis == 'x'
-            ? details.delta.dx
-            : (details.delta.dx - details.delta.dy) * 0.5;
+    final movement = axis == 'x' ? details.delta.dy : axis == 'y' ? details.delta.dx : (details.delta.dx + details.delta.dy) * .7071;
     _delta += movement * 0.012;
 
     final constraint = widget.boneConstraints[bone];
@@ -3225,6 +3528,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
       _axis = null;
       _delta = 0;
       _base = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -3240,6 +3544,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
       _axis = null;
       _delta = 0;
       _base = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -3278,10 +3583,10 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
           fit: StackFit.expand,
           children: [
             Positioned(
-              left: x - 46,
-              top: y - 46,
-              width: 92,
-              height: 92,
+              left: x - 66,
+              top: y - 66,
+              width: 132,
+              height: 132,
               child: IgnorePointer(
                 child: CustomPaint(
                   painter: _FkRotationRingPainter(
@@ -3295,7 +3600,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             if (allowed.contains('x'))
             _FkAxisHandle(
               axis: 'X',
-              x: x + 32,
+              x: x + 34,
               y: y,
               active: _axis == 'x',
               onStart: () => _begin('x'),
@@ -3307,7 +3612,7 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             _FkAxisHandle(
               axis: 'Y',
               x: x,
-              y: y - 32,
+              y: y - 46,
               active: _axis == 'y',
               onStart: () => _begin('y'),
               onUpdate: _update,
@@ -3317,8 +3622,8 @@ class _FkGizmoOverlayState extends State<_FkGizmoOverlay> {
             if (allowed.contains('z'))
             _FkAxisHandle(
               axis: 'Z',
-              x: x + 24,
-              y: y + 24,
+              x: x - 40,
+              y: y + 40,
               active: _axis == 'z',
               onStart: () => _begin('z'),
               onUpdate: _update,
@@ -3346,18 +3651,15 @@ class _FkRotationRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final baseRadius = size.shortestSide * 0.34;
+    final baseRadius = 34.0;
 
     void drawRing(String axis, double radius, double start, double sweep) {
       if (!allowedAxes.contains(axis)) return;
       final active = activeAxis == axis;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = active ? 3.2 : 1.6
-        ..strokeCap = StrokeCap.round
-        ..color = active
-            ? accent
-            : accent.withValues(alpha: 0.52);
+      final color = _rigAxisColor(axis);
+      final paint = Paint()..style=PaintingStyle.stroke..strokeWidth=active?4.5:3.0..strokeCap=StrokeCap.round..color=color;
+      canvas.drawArc(Rect.fromCircle(center:center,radius:radius),start,sweep,false,
+        Paint()..style=PaintingStyle.stroke..strokeWidth=active?7:5..color=const Color(0xff172033).withValues(alpha:.65));
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: radius),
         start,
@@ -3367,9 +3669,9 @@ class _FkRotationRingPainter extends CustomPainter {
       );
     }
 
-    drawRing('x', baseRadius, -math.pi * 0.22, math.pi * 1.44);
-    drawRing('y', baseRadius + 7, math.pi * 0.12, math.pi * 1.32);
-    drawRing('z', baseRadius + 14, -math.pi * 0.68, math.pi * 1.28);
+    drawRing('x',baseRadius,-math.pi*.65,math.pi*1.6);
+    drawRing('y',baseRadius+12,-math.pi*.95,math.pi*1.6);
+    drawRing('z',baseRadius+22,math.pi*.2,math.pi*1.6);
 
     canvas.drawCircle(
       center,
@@ -3411,7 +3713,8 @@ class _FkAxisHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    const size = 24.0;
+    final axisColor = _rigAxisColor(axis);
+    const size = 30.0;
     return Positioned(
       left: x - size / 2,
       top: y - size / 2,
@@ -3429,15 +3732,15 @@ class _FkAxisHandle extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: active
-                ? colors.primary
+                ? axisColor
                 : colors.surface.withValues(alpha: 0.94),
             border: Border.all(
-              color: active ? Colors.white : colors.primary,
+              color: active ? Colors.white : axisColor,
               width: active ? 2 : 1.4,
             ),
             boxShadow: [
               BoxShadow(
-                color: colors.primary.withValues(alpha: active ? 0.4 : 0.18),
+                color: axisColor.withValues(alpha: active ? 0.4 : 0.18),
                 blurRadius: active ? 12 : 7,
               ),
             ],
@@ -3447,7 +3750,7 @@ class _FkAxisHandle extends StatelessWidget {
             style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w900,
-              color: active ? Colors.white : colors.primary,
+              color: active ? Colors.white : axisColor,
             ),
           ),
         ),
@@ -3456,118 +3759,100 @@ class _FkAxisHandle extends StatelessWidget {
   }
 }
 
-class _RigJointOverlay extends StatelessWidget {
-  const _RigJointOverlay({
-    required this.nativeController,
-    required this.rigController,
-    required this.sceneKey,
-  });
+// Rig colors are anatomical, never reused as XYZ axis labels.
+Color _rigLimbColor(String bone) {
+  final name = bone.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'),'');
+  final leg = ['leg','thigh','calf','shin','foot','ankle','toe','knee'].any(name.contains);
+  final raw = bone.toLowerCase();
+  final left = name.contains('left') || raw.endsWith('.l') || raw.endsWith('_l') || raw.endsWith('-l');
+  final right = name.contains('right') || raw.endsWith('.r') || raw.endsWith('_r') || raw.endsWith('-r');
+  if (left) return leg ? const Color(0xff0891b2) : const Color(0xff2563eb);
+  if (right) return leg ? const Color(0xffd97706) : const Color(0xffe11d48);
+  if (name.contains('tail')) return const Color(0xff0d9488);
+  return const Color(0xff7c3aed);
+}
 
+Color _rigAxisColor(String axis) => switch(axis.toLowerCase()) {
+  'x' => const Color(0xffef4444), 'y' => const Color(0xff16a34a), _ => const Color(0xff2563eb),
+};
+
+class _RigJointOverlay extends StatelessWidget {
+  const _RigJointOverlay({required this.nativeController,required this.rigController,required this.sceneKey});
   final NativeViewportController nativeController;
   final NativeRigController rigController;
   final String sceneKey;
 
   @override
   Widget build(BuildContext context) {
-    final points = nativeController
-        .sceneJointScreenPoints(sceneKey)
-        .where((point) => point.visible)
-        .toList(growable: false)
-      ..sort((a, b) => b.depth.compareTo(a.depth));
-
-    if (points.isEmpty ||
-        nativeController.physicalWidth <= 0 ||
-        nativeController.physicalHeight <= 0) {
-      return const SizedBox.shrink();
-    }
-
-    final colors = Theme.of(context).colorScheme;
-    final selectedBone = rigController.selectedBone;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scaleX =
-            constraints.maxWidth / nativeController.physicalWidth;
-        final scaleY =
-            constraints.maxHeight / nativeController.physicalHeight;
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final point in points)
-              _RigJointHandle(
-                point: point,
-                selected: point.bone == selectedBone,
-                x: point.x * scaleX,
-                y: point.y * scaleY,
-                accent: colors.primary,
-                onTap: () => unawaited(
-                  rigController.selectBone(point.bone),
-                ),
-              ),
-          ],
-        );
-      },
-    );
+    final points = nativeController.sceneJointScreenPoints(sceneKey).where((p)=>p.visible).toList()
+      ..sort((a,b)=>b.depth.compareTo(a.depth));
+    if(points.isEmpty || nativeController.physicalWidth<=0 || nativeController.physicalHeight<=0) return const SizedBox.shrink();
+    final selected=rigController.selectedBone;
+    return LayoutBuilder(builder:(context,constraints) {
+      final sx=constraints.maxWidth/nativeController.physicalWidth;
+      final sy=constraints.maxHeight/nativeController.physicalHeight;
+      final byName={for(final p in points) p.bone:Offset(p.x*sx,p.y*sy)};
+      return Stack(fit:StackFit.expand,children:[
+        IgnorePointer(child:CustomPaint(painter:_SkeletonOverlayPainter(points,byName,selected))),
+        for(final point in points)
+          _RigJointHandle(key:ValueKey(point.bone),point:point,selected:point.bone==selected,
+            x:byName[point.bone]!.dx,y:byName[point.bone]!.dy,
+            accent:_rigLimbColor(point.bone),onTap:()=>unawaited(rigController.selectBone(point.bone))),
+      ]);
+    });
   }
 }
 
-class _RigJointHandle extends StatelessWidget {
-  const _RigJointHandle({
-    required this.point,
-    required this.selected,
-    required this.x,
-    required this.y,
-    required this.accent,
-    required this.onTap,
-  });
+class _SkeletonOverlayPainter extends CustomPainter {
+  _SkeletonOverlayPainter(this.points,this.positions,this.selected);
+  final List<NativeJointScreenPoint> points;
+  final Map<String,Offset> positions;
+  final String? selected;
+  @override
+  void paint(Canvas canvas,Size size) {
+    for(final child in points) {
+      final parent=child.parent;
+      if(parent==null || !positions.containsKey(parent)) continue;
+      final a=positions[parent]!,b=positions[child.bone]!;
+      final d=b-a;
+      if(d.distance<3) continue;
+      final u=d/d.distance;
+      final side=Offset(-u.dy,u.dx)*math.min(5.5,d.distance*.15);
+      final wide=a+d*.25;
+      final path=Path()..moveTo(a.dx,a.dy)..lineTo((wide+side).dx,(wide+side).dy)
+        ..lineTo(b.dx,b.dy)..lineTo((wide-side).dx,(wide-side).dy)..close();
+      final active=parent==selected || child.bone==selected;
+      final color=_rigLimbColor(child.bone);
+      canvas.drawPath(path,Paint()..color=color.withValues(alpha:active ? .98 : .76));
+      canvas.drawPath(path,Paint()..color=const Color(0xff172033).withValues(alpha:.78)..style=PaintingStyle.stroke..strokeWidth=active?2:1.2);
+      if(active) canvas.drawLine(a,b,Paint()..color=Colors.white.withValues(alpha:.8)..strokeWidth=1);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _SkeletonOverlayPainter oldDelegate)=>true;
+}
 
+class _RigJointHandle extends StatelessWidget {
+  const _RigJointHandle({super.key,required this.point,required this.selected,required this.x,required this.y,required this.accent,required this.onTap});
   final NativeJointScreenPoint point;
   final bool selected;
-  final double x;
-  final double y;
+  final double x,y;
   final Color accent;
   final VoidCallback onTap;
-
   @override
   Widget build(BuildContext context) {
-    final size = selected ? 18.0 : 13.0;
-    return Positioned(
-      left: x - size / 2,
-      top: y - size / 2,
-      width: size,
-      height: size,
-      child: Tooltip(
-        message: point.bone,
-        waitDuration: const Duration(milliseconds: 350),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: selected
-                  ? accent
-                  : accent.withValues(alpha: 0.18),
-              border: Border.all(
-                color: selected
-                    ? Colors.white
-                    : accent.withValues(alpha: 0.9),
-                width: selected ? 2 : 1.2,
-              ),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: accent.withValues(alpha: 0.38),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
-            ),
-          ),
+    const hit=22.0;
+    final size=selected?15.0:9.0;
+    return Positioned(left:x-hit/2,top:y-hit/2,width:hit,height:hit,
+      child:Tooltip(message:point.bone,child:MouseRegion(cursor:SystemMouseCursors.click,
+        child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:onTap,
+          child:Center(child:Container(width:size,height:size,
+            decoration:BoxDecoration(shape:BoxShape.circle,color:accent,
+              border:Border.all(color:selected?Colors.white:const Color(0xff172033),width:selected?2.5:1.3),
+              boxShadow:selected?[const BoxShadow(color:Colors.black45,blurRadius:5)]:null),
+          )),
         ),
-      ),
+      )),
     );
   }
 }
@@ -3613,44 +3898,6 @@ class _ViewportPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    final bodyPaint = Paint()
-      ..color = foreground.withValues(alpha: 0.72)
-      ..strokeWidth = math.max(4.0, size.shortestSide * 0.012)
-      ..strokeCap = StrokeCap.round;
-
-    final head = center.translate(0, -130);
-    final neck = center.translate(0, -92);
-    final hips = center.translate(0, 10);
-    final leftHand = center.translate(-88, -42);
-    final rightHand = center.translate(88, -42);
-    final leftFoot = center.translate(-38, 128);
-    final rightFoot = center.translate(38, 128);
-
-    canvas.drawCircle(
-      head,
-      27,
-      Paint()..color = foreground.withValues(alpha: 0.7),
-    );
-    canvas.drawLine(neck, hips, bodyPaint);
-    canvas.drawLine(neck, leftHand, bodyPaint);
-    canvas.drawLine(neck, rightHand, bodyPaint);
-    canvas.drawLine(hips, leftFoot, bodyPaint);
-    canvas.drawLine(hips, rightFoot, bodyPaint);
-
-    if (!showRig) return;
-
-    final rigPaint = Paint()
-      ..color = accent
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
-
-    for (final point in [neck, hips, leftHand, rightHand, leftFoot, rightFoot]) {
-      canvas.drawCircle(point, ik ? 7 : 5, rigPaint);
-    }
-    canvas.drawLine(neck, leftHand, rigPaint);
-    canvas.drawLine(neck, rightHand, rigPaint);
-    canvas.drawLine(hips, leftFoot, rigPaint);
-    canvas.drawLine(hips, rightFoot, rigPaint);
   }
 
   @override
@@ -3660,5 +3907,174 @@ class _ViewportPainter extends CustomPainter {
         oldDelegate.accent != accent ||
         oldDelegate.foreground != foreground ||
         oldDelegate.grid != grid;
+  }
+}
+
+
+/// Solid-color editor. Material groups are supplied by the real native model.
+class _BuilderMaterialDialog extends StatefulWidget {
+  const _BuilderMaterialDialog({required this.viewport, required this.selectedScene, required this.assetNames});
+  final NativeViewportController viewport;
+  final String? selectedScene;
+  final Map<String, String> assetNames;
+  @override
+  State<_BuilderMaterialDialog> createState() => _BuilderMaterialDialogState();
+}
+
+class _BuilderMaterialDialogState extends State<_BuilderMaterialDialog> {
+  static const _palette = <int>[0xf8fafc,0x334155,0xe11d48,0xfb7185,0xfacc15,0x22c55e,
+    0x14b8a6,0x38bdf8,0x6366f1,0xa855f7,0xc4b5fd,0xf472b6];
+  List<BridgeMaterialSet> _sets = [];
+  String? _selection;
+  bool _all = false, _loading = true, _saving = false;
+  String? _error;
+  final _hex = TextEditingController();
+  int _draft = 0xffffff;
+  String _key(BridgeMaterialSet m) => '${m.sceneKey}\u0000${m.name}';
+  List<BridgeMaterialSet> get _visible => _all || widget.selectedScene == null
+      ? _sets : _sets.where((m) => m.sceneKey == widget.selectedScene).toList();
+  BridgeMaterialSet? get _current {
+    final list = _visible;
+    for (final m in list) { if (_key(m) == _selection) return m; }
+    return list.isEmpty ? null : list.first;
+  }
+  String _format(int value) => '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  void _sync() {
+    final m = _current;
+    _selection = m == null ? null : _key(m);
+    _draft = m?.color ?? 0xffffff;
+    _hex.text = _format(_draft);
+  }
+  @override
+  void initState() {
+    super.initState();
+    _all = widget.selectedScene == null;
+    _refresh();
+  }
+  @override
+  void dispose() { _hex.dispose(); super.dispose(); }
+  Future<void> _refresh() async {
+    try {
+      final values = await widget.viewport.materialSets();
+      if (!mounted) return;
+      setState(() {
+        _sets = values;
+        if (_visible.isEmpty && _sets.isNotEmpty) _all = true;
+        _loading = false; _error = null; _sync();
+      });
+    } catch (_) {
+      if (mounted) setState(() { _loading = false; _error = 'Unable to read materials from the native model.'; });
+    }
+  }
+  void _pick(int value) {
+    setState(() { _draft = value; _hex.text = _format(value); _error = null; });
+  }
+  Future<void> _apply({bool reset = false}) async {
+    final target = _current;
+    if (target == null || _saving) return;
+    final value = reset ? target.originalColor : int.tryParse(_hex.text.trim().replaceFirst('#',''), radix: 16);
+    if (!reset && (!RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(_hex.text.trim()) || value == null)) {
+      setState(() => _error = 'Enter a valid six-digit hex color.'); return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      await widget.viewport.setMaterialColor(target, value!, reset: reset);
+      await _refresh();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Unable to update the material. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final target = _current;
+    final colors = Theme.of(context).colorScheme;
+    final hsv = HSVColor.fromColor(Color(0xff000000 | _draft));
+    return AlertDialog(
+      alignment: Alignment.centerRight,
+      insetPadding: const EdgeInsets.all(16),
+      title: const Row(children: [Icon(Icons.palette_outlined), SizedBox(width: 10), Expanded(child: Text('Colors & Material'))]),
+      content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_loading) const Center(child: CircularProgressIndicator()) else ...[
+            const Text('Edit the Blender material sets on loaded models.'),
+            const SizedBox(height: 14),
+            SegmentedButton<bool>(
+              segments: [ButtonSegment(value: false, label: const Text('Selected model'), enabled: widget.selectedScene != null),
+                const ButtonSegment(value: true, label: Text('All equipped'))],
+              selected: {_all},
+              onSelectionChanged: _saving ? null : (values) => setState(() { _all = values.first; _selection = null; _sync(); }),
+            ),
+            const SizedBox(height: 12),
+            if (target == null) const Text('No material sets on loaded models. Select or load a model first.')
+            else ...[
+              Text('${_visible.length} material sets', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_key(target)),
+                initialValue: _key(target),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Material set', border: OutlineInputBorder()),
+                items: _visible.map((m) => DropdownMenuItem(value: _key(m),
+                  child: Row(children: [
+                    Container(width: 20, height: 20, decoration: BoxDecoration(color: Color(0xff000000 | m.color),
+                      borderRadius: BorderRadius.circular(4), border: Border.all(color: colors.outlineVariant))),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${widget.assetNames[m.sceneKey] ?? m.sceneKey} / ${m.name}', overflow: TextOverflow.ellipsis)),
+                  ]))).toList(),
+                onChanged: _saving ? null : (value) => setState(() { _selection = value; _sync(); }),
+              ),
+              const SizedBox(height: 14),
+              Row(children: [
+                Container(width: 52, height: 52, decoration: BoxDecoration(color: Color(0xff000000 | _draft),
+                  borderRadius: BorderRadius.circular(10), border: Border.all(color: colors.outline))),
+                const SizedBox(width: 12),
+                Expanded(child: TextField(controller: _hex, enabled: !_saving,
+                  decoration: const InputDecoration(labelText: 'Hex color', border: OutlineInputBorder()),
+                  onChanged: (text) {
+                    if (RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(text.trim())) {
+                      setState(() => _draft = int.parse(text.trim().replaceFirst('#',''), radix: 16));
+                    }
+                  },
+                  onSubmitted: (_) => _apply(),
+                )),
+              ]),
+              const SizedBox(height: 10),
+              Text('Hue ${hsv.hue.round()}°'),
+              Slider(value: hsv.hue, max: 360, onChanged: _saving ? null : (v) => _pick(hsv.withHue(v).toColor().toARGB32() & 0xffffff)),
+              Text('Saturation ${(hsv.saturation * 100).round()}%'),
+              Slider(value: hsv.saturation, onChanged: _saving ? null : (v) => _pick(hsv.withSaturation(v).toColor().toARGB32() & 0xffffff)),
+              Text('Brightness ${(hsv.value * 100).round()}%'),
+              Slider(value: hsv.value, onChanged: _saving ? null : (v) => _pick(hsv.withValue(v).toColor().toARGB32() & 0xffffff)),
+              const Text('Presets'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: _palette.map((rgb) =>
+                Tooltip(message: _format(rgb), child: InkWell(
+                  onTap: _saving ? null : () => _pick(rgb),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(width: 36, height: 36, decoration: BoxDecoration(
+                    color: Color(0xff000000 | rgb), borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _draft == rgb ? colors.primary : colors.outlineVariant, width: _draft == rgb ? 3 : 1)),
+                  ),
+                ))).toList()),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: _saving ? null : () => _apply(reset: true), child: const Text('Reset material'))),
+                const SizedBox(width: 8),
+                Expanded(child: FilledButton(onPressed: _saving ? null : () => _apply(), child: Text(_saving ? 'Applying…' : 'Apply color'))),
+              ]),
+              const SizedBox(height: 10),
+              Text('Solid viewport colors only. Textures, PBR appearance and saved-design/export colors are not supported in this version.', style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
+          if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
+            child: Text(_error!, style: TextStyle(color: colors.error))),
+        ],
+      ))),
+      actions: [TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Close'))],
+    );
   }
 }

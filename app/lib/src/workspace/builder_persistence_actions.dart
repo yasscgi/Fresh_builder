@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'builder_3d_icon.dart';
 
 class BuilderPersistenceActions extends StatelessWidget {
   const BuilderPersistenceActions({
@@ -19,6 +20,13 @@ class BuilderPersistenceActions extends StatelessWidget {
   final VoidCallback onExport3mf;
   final VoidCallback onRepairExport;
   final bool compact;
+
+  Widget _actionIcon(IconData icon, double size) => Builder3DIcon(
+    icon == Icons.save_rounded ? 'save' :
+    icon == Icons.restore_rounded ? 'reset' :
+    icon == Icons.print_rounded || icon == Icons.inventory_2_outlined ? 'export' : '',
+    fallback: icon, size: size,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +52,7 @@ class BuilderPersistenceActions extends StatelessWidget {
                 IconButton(
                   tooltip: button.tooltip,
                   onPressed: button.action,
-                  icon: Icon(button.icon, size: 17),
+                  icon: _actionIcon(button.icon, 25),
                   constraints: const BoxConstraints.tightFor(
                     width: 34,
                     height: 34,
@@ -65,7 +73,7 @@ class BuilderPersistenceActions extends StatelessWidget {
         for (final button in buttons)
           OutlinedButton.icon(
             onPressed: button.action,
-            icon: Icon(button.icon, size: 16),
+            icon: _actionIcon(button.icon, 24),
             label: Text(button.tooltip),
           ),
       ],

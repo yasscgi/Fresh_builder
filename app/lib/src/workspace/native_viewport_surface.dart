@@ -86,11 +86,13 @@ class _NativeViewportSurfaceState extends State<NativeViewportSurface> {
                     if (widget.allowDirectOrbit &&
                         details.pointerCount == 1 &&
                         delta.distanceSquared > 0.01) {
-                      widget.nativeController.orbit(
-                        delta.dx,
-                        delta.dy,
-                      );
-                      widget.workspaceController.markOrbit();
+                      if (widget.workspaceController.busy || widget.workspaceController.navigationLocked) return;
+                      if (widget.workspaceController.panActive) {
+                        widget.nativeController.pan(delta.dx, delta.dy);
+                      } else {
+                        widget.nativeController.orbit(delta.dx, delta.dy);
+                        widget.workspaceController.markOrbit();
+                      }
                     }
                   },
             onScaleEnd: (_) {

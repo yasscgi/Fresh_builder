@@ -97,3 +97,17 @@ flutter run \
 Access to Builder configuration and assets remains controlled by the existing database RLS policies and `user_has_product_access(product_id)`. Never place a secret/service-role key in the Flutter application.
 
 Protected assets are resolved by the authenticated `builder-asset-url` Edge Function, then downloaded to a versioned local cache. See `docs/SUPABASE_NATIVE.md` for the full cloud/security flow.
+
+## Windows desktop release (x64)
+
+Prerequisites: Windows x64, Git, Flutter stable on PATH, Rust stable, Visual Studio with Desktop development with C++, and the Windows SDK. Run `flutter doctor -v` and resolve Windows toolchain issues first.
+
+From a checkout of this repository, double-click `Build_FreshBuilder_Windows.bat`, or run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Configuration Release
+```
+
+The build stops on failed Rust tests, bridge generation, Flutter analysis, tests or compilation. On success, extract the entire `dist/FreshBuilder-Windows-x64-Release.zip` and launch `fresh_builder.exe`. Keep all accompanying DLLs and the data folder together. The package is unsigned and is not an MSI/setup installer. A target computer may require the Microsoft Visual C++ x64 redistributable.
+
+The Windows Package workflow also builds and uploads the ZIP as a GitHub Actions artifact when its jobs execute successfully. Do not distribute a package until the manual checks in CODEX_HANDOFF.md pass, including actual GPU viewport, rig/static assets, cloud permissions, and slicer scale checks.

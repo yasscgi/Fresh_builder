@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
 
 import 'native_viewport_controller.dart';
+import 'builder_3d_icon.dart';
 
 enum BuilderTool { select, move, rotate, scale }
 
 class BuilderWorkspaceController extends ChangeNotifier {
   BuilderTool _tool = BuilderTool.select;
   bool _navigationLocked = false;
+  bool _panActive = false;
+  bool get panActive => _panActive;
+  void togglePan() {
+    if (_busy || _navigationLocked) return;
+    _panActive = !_panActive;
+    notifyListeners();
+  }
   bool _showRig = false;
   bool _busy = false;
   String? _status;
@@ -20,20 +28,22 @@ class BuilderWorkspaceController extends ChangeNotifier {
   String get viewPreset => _viewPreset;
 
   void setViewPreset(String value) {
-    if (_viewPreset == value) return;
+    if (_busy || _viewPreset == value) return;
     _viewPreset = value;
     _status = '${value.toUpperCase()} view';
     notifyListeners();
   }
 
   void markOrbit() {
-    if (_navigationLocked || _status == 'Orbit view') return;
+    if (_busy || _navigationLocked || _status == 'Orbit view') return;
     _status = 'Orbit view';
     notifyListeners();
   }
 
   void selectTool(BuilderTool value) {
-    if (_tool == value) return;
+    if (_busy || _navigationLocked) return;
+    if (_tool == value && !_panActive) return;
+    _panActive = false;
     _tool = value;
     notifyListeners();
   }
@@ -157,7 +167,7 @@ class BuilderToolRail extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             width: compact ? 42 : 54,
-            height: compact ? 44 : 58,
+            height: compact ? 50 : 62,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(compact ? 11 : 14),
               color: active
@@ -180,18 +190,14 @@ class BuilderToolRail extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  icon,
-                  size: compact ? 16 : 18,
-                  color: active ? Colors.white : colors.onSurfaceVariant,
-                ),
+                Builder3DIcon(tool.name, size: compact ? 25 : 32, fallback: icon, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                 const SizedBox(height: 2),
                 Text(
                   tooltip,
                   style: TextStyle(
-                    fontSize: compact ? 7 : 8,
+                    fontSize: compact ? 10 : 11,
                     fontWeight: FontWeight.w800,
-                    color: active ? Colors.white : colors.onSurfaceVariant,
+                    color: active ? colors.onPrimary : colors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -225,7 +231,9 @@ class BuilderViewportStatus extends StatelessWidget {
       listenable: Listenable.merge([controller, nativeController]),
       builder: (context, _) {
         final nativeScene = nativeController.sceneStatus;
-        final text = assetLoading
+        final text = controller.busy
+            ? (controller.status ?? 'Working…')
+            : assetLoading
             ? 'Loading asset…'
             : nativeController.error != null
                 ? 'Native viewport error'
@@ -255,7 +263,7 @@ class BuilderViewportStatus extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (assetLoading)
+              if (assetLoading || controller.busy)
                 const Padding(
                   padding: EdgeInsets.only(right: 7),
                   child: SizedBox(
@@ -275,14 +283,19 @@ class BuilderViewportStatus extends StatelessWidget {
                               : nativeController.sceneStatus?.loadedToGpu == true
                               ? Icons.memory_rounded
                               : Icons.view_in_ar_rounded,
-                  size: 15,
+                  size: 16,
+                  color: nativeController.error != null || nativeController.sceneError != null
+                    ? Theme.of(context).colorScheme.error
+                    : nativeScene?.loadedToGpu == true
+                      ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF6EE7A8) : const Color(0xFF167447))
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   text,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
             ],

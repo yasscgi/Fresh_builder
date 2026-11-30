@@ -400,6 +400,25 @@ class NativeRigController extends ChangeNotifier {
     }
   }
 
+  Future<void> applyPreset({
+    required NativeViewportController viewport,
+    required String sceneKey,
+    required String name,
+    required Map<String,List<double>> rotations,
+  }) async {
+    await _flushPendingFk();
+    await _flushPendingIk();
+    final session=await _requireSession();
+    final entries=rotations.entries.map((entry)=>BridgeFkRotation(
+      bone:entry.key,rotation:BridgeEuler(x:entry.value[0],y:entry.value[1],z:entry.value[2]))).toList();
+    // Validate/apply to the real renderer before recording the history entry.
+    await viewport.applyWebPreset(sceneKey,entries);
+    _state=await session.applyPreset(name:name,rotations:entries);
+    _snapshot=await session.poseSnapshot();
+    _error=null;
+    notifyListeners();
+  }
+
   Future<void> restoreDesignPose({
     required NativeViewportController viewport,
     required String sceneKey,
@@ -408,7 +427,20 @@ class NativeRigController extends ChangeNotifier {
     await reset();
     if (!viewport.hasLoadedScene(sceneKey)) return;
 
-    await viewport.resetScenePose(sceneKey);
+    final preset=<String,List<double>>{};
+    for(final raw in (pose['preset'] as List? ?? const [])) {
+      if(raw is! Map) continue;
+      final bone=raw['bone'];
+      final rotation=raw['rotation'];
+      if(bone is String && rotation is List && rotation.length==3 && rotation.every((v)=>v is num && v.isFinite)) {
+        preset[bone]=rotation.map((v)=>(v as num).toDouble()).toList();
+      }
+    }
+    if(preset.isNotEmpty) {
+      await applyPreset(viewport:viewport,sceneKey:sceneKey,name:pose['preset_name']?.toString() ?? 'Saved pose',rotations:preset);
+    } else {
+      await viewport.applyWebPreset(sceneKey,[]);
+    }
     await beginGesture();
 
     for (final raw in (pose['fk'] as List? ?? const [])) {
@@ -428,6 +460,7 @@ class NativeRigController extends ChangeNotifier {
         y: y,
         z: z,
       );
+      await _flushPendingFk();
     }
 
     for (final raw in (pose['ik'] as List? ?? const [])) {
@@ -461,6 +494,7 @@ class NativeRigController extends ChangeNotifier {
         poleY: (pole[1] as num?)?.toDouble() ?? 0.0,
         poleZ: (pole[2] as num?)?.toDouble() ?? 0.0,
       );
+      await _flushPendingIk();
     }
 
     await commitGesture();
@@ -495,7 +529,7 @@ class NativeRigController extends ChangeNotifier {
     final snapshot = _snapshot;
     if (snapshot == null) return;
 
-    await viewport.resetScenePose(sceneKey);
+    await viewport.applyWebPreset(sceneKey,snapshot.preset);
     for (final fk in snapshot.fk) {
       await viewport.setSceneFkRotation(
         sceneKey: sceneKey,
@@ -519,10 +553,9 @@ class NativeRigController extends ChangeNotifier {
         poleZ: ik.pole.z,
       );
     }
-    await viewport.setSceneHandOpen(
-      sceneKey: sceneKey,
-      openAmount: snapshot.handOpen,
-    );
+    if (snapshot.preset.isEmpty || snapshot.handOpen < 0.999) {
+      await viewport.setSceneHandOpen(sceneKey: sceneKey, openAmount: snapshot.handOpen);
+    }
     await viewport.refreshJointScreenPoints(sceneKey);
   }
 

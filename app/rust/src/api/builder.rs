@@ -96,6 +96,8 @@ pub struct BridgeViewportSize {
 #[derive(Clone, Debug)]
 pub struct BridgeJointScreenPoint {
     pub bone: String,
+    pub parent: Option<String>,
+    pub world: BridgeVec3,
     pub x: f32,
     pub y: f32,
     pub depth: f32,
@@ -170,9 +172,9 @@ pub struct BridgePrintValidation {
     pub invalid_indices: u32,
     pub inconsistent_winding_edges: u32,
     pub connected_components: u32,
-    pub size_x_mm: f32,
-    pub size_y_mm: f32,
-    pub size_z_mm: f32,
+    pub size_x_millimeters: f32,
+    pub size_y_millimeters: f32,
+    pub size_z_millimeters: f32,
     pub watertight: bool,
 }
 
@@ -203,6 +205,21 @@ pub struct BridgeSceneTransform {
     pub scale: f32,
 }
 
+#[derive(Clone, Debug)]
+pub struct BridgeMaterialSet {
+    pub scene_key: String,
+    pub name: String,
+    pub color: u32,
+    pub original_color: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeViewportFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 #[frb(opaque)]
 pub struct NativeViewportSession {
     inner: Mutex<NativeViewportSessionInner>,
@@ -212,9 +229,31 @@ struct NativeViewportSessionInner {
     renderer: ViewportRenderer,
     camera: ViewportCamera,
     scenes: BTreeMap<String, GpuScene>,
+    dark_background: bool,
+}
+
+fn runtime_trace(stage: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("FRESHBUILDER_RUNTIME_LOG") {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let _ = writeln!(file, "{}.{:03} Rust: {}", now.as_secs(), now.subsec_millis(), stage);
+        }
+    }
 }
 
 impl NativeViewportSessionInner {
+    fn fit_first_scene(&mut self, scene: &RenderScene, gpu_scene: &GpuScene) {
+        if !self.scenes.is_empty() { return; }
+        let (w, h) = self.renderer.size();
+        // FBX skin matrices can move the mesh far from its raw bind-pose bounds.
+        // Fit the actual deformed world-space geometry used by the renderer.
+        match gpu_scene.baked_current_scene() {
+            Ok(baked) if !baked.meshes.is_empty() => fit_camera_to_geometry(&mut self.camera, &baked, w as f32 / h.max(1) as f32),
+            _ => fit_camera_to_geometry(&mut self.camera, scene, w as f32 / h.max(1) as f32),
+        }
+    }
+
     fn render_frame(&self) {
         let (width, height) = self.renderer.size();
         let aspect = width as f32 / height.max(1) as f32;
@@ -224,7 +263,7 @@ impl NativeViewportSessionInner {
         self.renderer.render_scenes(
             &scenes,
             view_projection,
-            [0.035, 0.043, 0.098, 1.0],
+            if self.dark_background { [0.018,0.022,0.031,1.0] } else { [0.82,0.85,0.90,1.0] },
         );
     }
 
@@ -391,8 +430,16 @@ impl NativeViewportSession {
                 renderer,
                 camera,
                 scenes: BTreeMap::new(),
+                dark_background: false,
             }),
         })
+    }
+
+    pub fn set_viewport_dark(&self, dark: bool) -> Result<(), String> {
+        let mut inner = self.lock_inner()?;
+        inner.dark_background = dark;
+        inner.render_frame();
+        Ok(())
     }
 
     pub fn resize(&self, width: u32, height: u32) -> Result<(), String> {
@@ -431,14 +478,22 @@ impl NativeViewportSession {
                         .count() as u32,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             }
             AssetFormat::Fbx => {
+                runtime_trace("FBX decoder entered");
                 let scene = decode_fbx_scene(&path)?;
+                runtime_trace(&format!("FBX decoded: {} vertices, {} joints", scene.vertex_count(), scene.joint_count()));
                 let status = NativeSceneStatus {
                     scene_key: scene_key.clone(),
                     path,
@@ -456,10 +511,16 @@ impl NativeViewportSession {
                         .count() as u32,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             },
             AssetFormat::Stl => {
@@ -477,10 +538,16 @@ impl NativeViewportSession {
                     skinned_mesh_count: 0,
                 };
 
+                runtime_trace("Waiting for viewport lock");
                 let mut inner = self.lock_inner()?;
+                runtime_trace("GPU upload entered");
                 let gpu_scene = inner.renderer.upload_scene(&scene)?;
+                runtime_trace("GPU upload completed; framing model");
+                inner.fit_first_scene(&scene, &gpu_scene);
                 inner.scenes.insert(scene_key, gpu_scene);
+                runtime_trace("Submitting model frame");
                 inner.render_frame();
+                runtime_trace("Model frame submitted");
                 Ok(status)
             },
 
@@ -499,13 +566,33 @@ impl NativeViewportSession {
         }
     }
 
+    pub fn material_sets(&self) -> Result<Vec<BridgeMaterialSet>, String> {
+        let inner = self.lock_inner()?;
+        Ok(inner.scenes.iter().flat_map(|(key, scene)| {
+            scene.material_sets().into_iter().map(move |(name, color, original_color)| BridgeMaterialSet {
+                scene_key: key.clone(), name, color, original_color,
+            })
+        }).collect())
+    }
+
+    pub fn set_material_color(&self, scene_key: String, name: String, color: u32, reset: bool) -> Result<(), String> {
+        let mut inner = self.lock_inner()?;
+        {
+            let NativeViewportSessionInner { renderer, scenes, .. } = &mut *inner;
+            let scene = scenes.get_mut(&scene_key).ok_or_else(|| "Material model is no longer loaded".to_owned())?;
+            renderer.set_scene_material_color(scene, &name, if reset { None } else { Some(color & 0xffffff) })?;
+        }
+        inner.render_frame();
+        Ok(())
+    }
+
     pub fn scene_joint_names(&self, scene_key: String) -> Result<Vec<String>, String> {
         let inner = self.lock_inner()?;
         let scene = inner
             .scenes
             .get(&scene_key)
             .ok_or_else(|| format!("Native scene {scene_key} is not loaded"))?;
-        Ok(scene.joint_names().to_vec())
+        Ok(scene.joint_names().iter().filter(|name| !name.starts_with("__freshstl_bind_")).cloned().collect())
     }
 
     pub fn scene_joint_world_position(
@@ -621,9 +708,12 @@ impl NativeViewportSession {
             None
         };
 
+        let globals = scene.skeleton_pose.global_matrices()?;
         let mut points = Vec::with_capacity(scene.joint_names().len());
         for (index, bone) in scene.joint_names().iter().enumerate() {
-            let world = scene.joint_world_position(index)?;
+            if bone.starts_with("__freshstl_bind_") { continue; }
+            let world = builder_render::transform_point(globals[index], [0.0; 3]);
+            let parent = scene.skeleton_pose.parent_index(index).and_then(|p| scene.joint_names().get(p)).cloned();
             let clip = project_clip(view_projection, world);
             let w = clip[3];
             let finite = clip.iter().all(|value| value.is_finite());
@@ -632,6 +722,8 @@ impl NativeViewportSession {
             if !in_front {
                 points.push(BridgeJointScreenPoint {
                     bone: bone.clone(),
+                    parent: parent.clone(),
+                    world: BridgeVec3 { x: world[0], y: world[1], z: world[2] },
                     x: 0.0,
                     y: 0.0,
                     depth: 1.0,
@@ -669,6 +761,8 @@ impl NativeViewportSession {
 
             points.push(BridgeJointScreenPoint {
                 bone: bone.clone(),
+                parent,
+                world: BridgeVec3 { x: world[0], y: world[1], z: world[2] },
                 x: screen_x,
                 y: screen_y,
                 depth: ndc_z,
@@ -765,7 +859,7 @@ impl NativeViewportSession {
             return Err("Export path must not be empty".to_owned());
         }
         let (merged, scene_count) = self.baked_merged_scene()?;
-        let (repaired, _) = safe_repair_scene(&merged);
+        let (mut repaired, _) = safe_repair_scene(&merged);
         if repaired.is_empty() {
             return Err("Safe repair removed all printable geometry".to_owned());
         }
@@ -782,6 +876,7 @@ impl NativeViewportSession {
             .min(u32::MAX as u64) as u32;
         let mesh_count = repaired.meshes.len() as u32;
 
+        prepare_print_scene(&mut repaired)?;
         write_binary_stl(&repaired, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -791,7 +886,7 @@ impl NativeViewportSession {
         })
     }
 
-    pub fn export_repaired_3mf(
+    pub fn export_repaired_three_mf(
         &self,
         path: String,
     ) -> Result<BridgeExportStatus, String> {
@@ -799,7 +894,7 @@ impl NativeViewportSession {
             return Err("Export path must not be empty".to_owned());
         }
         let (merged, scene_count) = self.baked_merged_scene()?;
-        let (repaired, _) = safe_repair_scene(&merged);
+        let (mut repaired, _) = safe_repair_scene(&merged);
         if repaired.is_empty() {
             return Err("Safe repair removed all printable geometry".to_owned());
         }
@@ -816,6 +911,7 @@ impl NativeViewportSession {
             .min(u32::MAX as u64) as u32;
         let mesh_count = repaired.meshes.len() as u32;
 
+        prepare_print_scene(&mut repaired)?;
         write_3mf(&repaired, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -837,9 +933,9 @@ impl NativeViewportSession {
             invalid_indices: report.invalid_indices.min(u32::MAX as u64) as u32,
             inconsistent_winding_edges: report.inconsistent_winding_edges.min(u32::MAX as u64) as u32,
             connected_components: report.connected_components,
-            size_x_mm: report.size_meters[0] * 1000.0,
-            size_y_mm: report.size_meters[1] * 1000.0,
-            size_z_mm: report.size_meters[2] * 1000.0,
+            size_x_millimeters: report.size_meters[0] * 1000.0,
+            size_y_millimeters: report.size_meters[1] * 1000.0,
+            size_z_millimeters: report.size_meters[2] * 1000.0,
             watertight: report.watertight(),
         })
     }
@@ -851,7 +947,7 @@ impl NativeViewportSession {
         if path.trim().is_empty() {
             return Err("Export path must not be empty".to_owned());
         }
-        let (merged, scene_count) = self.baked_merged_scene()?;
+        let (mut merged, scene_count) = self.baked_merged_scene()?;
         let triangle_count = merged
             .meshes
             .iter()
@@ -859,6 +955,7 @@ impl NativeViewportSession {
             .sum::<u64>()
             .min(u32::MAX as u64) as u32;
         let mesh_count = merged.meshes.len() as u32;
+        prepare_print_scene(&mut merged)?;
         write_binary_stl(&merged, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -868,14 +965,14 @@ impl NativeViewportSession {
         })
     }
 
-    pub fn export_current_3mf(
+    pub fn export_current_three_mf(
         &self,
         path: String,
     ) -> Result<BridgeExportStatus, String> {
         if path.trim().is_empty() {
             return Err("Export path must not be empty".to_owned());
         }
-        let (merged, scene_count) = self.baked_merged_scene()?;
+        let (mut merged, scene_count) = self.baked_merged_scene()?;
         let triangle_count = merged
             .meshes
             .iter()
@@ -883,6 +980,7 @@ impl NativeViewportSession {
             .sum::<u64>()
             .min(u32::MAX as u64) as u32;
         let mesh_count = merged.meshes.len() as u32;
+        prepare_print_scene(&mut merged)?;
         write_3mf(&merged, &path)?;
         Ok(BridgeExportStatus {
             path,
@@ -950,6 +1048,27 @@ impl NativeViewportSession {
         }
         inner.render_frame();
         Ok(())
+    }
+
+    pub fn apply_scene_web_preset(&self, scene_key: String, rotations: Vec<super::rig::BridgeFkRotation>) -> Result<u32,String> {
+        let mut inner = self.lock_inner()?;
+        let rotations: Vec<_> = rotations.into_iter().map(|r| (r.bone,[r.rotation.x,r.rotation.y,r.rotation.z])).collect();
+        let matched = {
+            let NativeViewportSessionInner { renderer, scenes, .. } = &mut *inner;
+            let scene = scenes.get_mut(&scene_key).ok_or_else(|| "Base character is not loaded".to_owned())?;
+            if !rotations.is_empty() && !rotations.iter().any(|(name,_)| scene.joint_index(name).is_some()) {
+                return Err("Preset does not match the character rig".into());
+            }
+            let matched = renderer.apply_scene_web_preset(scene,&rotations)?;
+            for (key, accessory) in scenes.iter_mut() {
+                if *key != scene_key && accessory.joint_count > 0 {
+                    renderer.apply_scene_web_preset(accessory,&rotations)?;
+                }
+            }
+            matched
+        };
+        inner.render_frame();
+        Ok(matched as u32)
     }
 
     pub fn set_scene_fk_rotation(
@@ -1105,6 +1224,26 @@ impl NativeViewportSession {
         Ok(())
     }
 
+    /// Transfers the actual GPU-rendered image through the same Rust library
+    /// used by the Flutter bridge, independently of native texture registration.
+    pub fn read_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
+        let inner = self.lock_inner()?;
+        // Always read the current scene and camera, not a previously cleared target.
+        inner.render_frame();
+        let (width, height) = inner.renderer.size();
+        let rgba = inner.renderer.read_rgba8()?;
+        Ok(BridgeViewportFrame { width, height, rgba })
+    }
+
+    /// The transform call has already rendered; copy that frame without
+    /// submitting the same draw a second time for each pointer update.
+    pub fn read_rendered_viewport_frame(&self) -> Result<BridgeViewportFrame, String> {
+        let inner = self.lock_inner()?;
+        let (width, height) = inner.renderer.size();
+        let rgba = inner.renderer.read_rgba8()?;
+        Ok(BridgeViewportFrame { width, height, rgba })
+    }
+
     pub fn publish_frame(&self) -> Result<(), String> {
         let inner = self.lock_inner()?;
         inner.publish_frame()
@@ -1147,6 +1286,29 @@ impl NativeViewportSession {
         Ok(inner.camera.into())
     }
 
+    pub fn pan_camera(&self, delta_x: f32, delta_y: f32) -> Result<BridgeCameraState, String> {
+        let mut inner = self.lock_inner()?;
+        let (_, height) = inner.renderer.size();
+        let d = inner.camera.screen_drag_world_delta(inner.camera.target, delta_x, delta_y, height as f32);
+        for axis in 0..3 { inner.camera.target[axis] -= d[axis]; }
+        inner.render_frame();
+        Ok(inner.camera.into())
+    }
+
+    pub fn frame_all_models(&self) -> Result<BridgeCameraState, String> {
+        let mut inner = self.lock_inner()?;
+        let mut merged = RenderScene::default();
+        for scene in inner.scenes.values() {
+            merged.meshes.extend(scene.baked_current_scene()?.meshes);
+        }
+        if !merged.is_empty() {
+            let (w, h) = inner.renderer.size();
+            fit_camera_to_geometry(&mut inner.camera, &merged, w as f32 / h.max(1) as f32);
+        }
+        inner.render_frame();
+        Ok(inner.camera.into())
+    }
+
     pub fn camera_state(&self) -> Result<BridgeCameraState, String> {
         let inner = self.lock_inner()?;
         Ok(inner.camera.into())
@@ -1181,6 +1343,74 @@ impl NativeViewportSession {
 }
 
 
+
+fn fit_camera_to_geometry(camera: &mut ViewportCamera, scene: &RenderScene, aspect: f32) {
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for vertex in scene.meshes.iter().flat_map(|mesh| mesh.vertices.iter()) {
+        if !vertex.position.iter().all(|v| v.is_finite()) { continue; }
+        for axis in 0..3 {
+            low[axis] = low[axis].min(vertex.position[axis]);
+            high[axis] = high[axis].max(vertex.position[axis]);
+        }
+    }
+    if !low.iter().all(|v| v.is_finite()) { return; }
+    let center = std::array::from_fn(|axis| low[axis] * 0.5 + high[axis] * 0.5);
+    let half: [f32; 3] = std::array::from_fn(|axis| (high[axis] - low[axis]) * 0.5);
+    let radius = half.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !radius.is_finite() { return; }
+    let vertical = (45.0_f32.to_radians() * 0.5).tan();
+    let horizontal = vertical * aspect.max(0.01);
+    let angle = vertical.min(horizontal).atan();
+    camera.target = center;
+    camera.distance = (radius.max(0.001) / angle.sin() * 1.18).clamp(0.05, 500.0);
+}
+
+#[cfg(test)]
+#[test]
+fn fit_camera_centers_small_offset_model() {
+    let mut camera = ViewportCamera::default();
+    let mut scene = RenderScene::default();
+    scene.meshes.push(builder_render::RenderMesh {
+        vertices: vec![
+            builder_render::RenderVertex { position: [1.0, 2.0, 3.0], ..Default::default() },
+            builder_render::RenderVertex { position: [1.1, 2.2, 3.1], ..Default::default() },
+        ],
+        ..Default::default()
+    });
+    fit_camera_to_geometry(&mut camera, &scene, 1.0);
+    assert!((camera.target[1] - 2.1).abs() < 0.0001);
+    assert!(camera.distance > 0.1 && camera.distance < 1.0);
+}
+
+// Builder world is right-handed Y-up; print files use Z-up. Center all
+// equipped parts together and ground the lowest vertex without changing size.
+fn prepare_print_scene(scene: &mut RenderScene) -> Result<(), String> {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for mesh in &scene.meshes {
+        for vertex in &mesh.vertices {
+            for axis in 0..3 {
+                let v = vertex.position[axis];
+                if !v.is_finite() { return Err("Print geometry has non-finite coordinates".into()); }
+                min[axis] = min[axis].min(v);
+                max[axis] = max[axis].max(v);
+            }
+        }
+    }
+    if !min[1].is_finite() { return Err("Print scene has no vertices".into()); }
+    let cx = min[0] * 0.5 + max[0] * 0.5;
+    let cz = min[2] * 0.5 + max[2] * 0.5;
+    for mesh in &mut scene.meshes {
+        for vertex in &mut mesh.vertices {
+            let [x,y,z] = vertex.position;
+            vertex.position = [x-cx, -(z-cz), y-min[1]];
+            let [nx,ny,nz] = vertex.normal;
+            vertex.normal = [nx,-nz,ny];
+        }
+    }
+    Ok(())
+}
 
 fn joint_is_depth_visible(
     depth: &[f32],
@@ -1284,6 +1514,25 @@ impl From<Vec3> for BridgeVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_export_keeps_size_and_grounds_z_up() {
+        let mut scene=RenderScene::default();
+        scene.meshes.push(builder_render::RenderMesh {
+            vertices:vec![
+                builder_render::RenderVertex{position:[2.0,3.0,4.0],..Default::default()},
+                builder_render::RenderVertex{position:[2.2,3.5,4.4],..Default::default()},
+            ], ..Default::default()
+        });
+        prepare_print_scene(&mut scene).unwrap();
+        let a=scene.meshes[0].vertices[0].position;
+        let b=scene.meshes[0].vertices[1].position;
+        assert!(a[2].abs()<1e-6);
+        assert!((b[2]-0.5).abs()<1e-6);
+        assert!((a[0]+b[0]).abs()<1e-6);
+        assert!((a[1]+b[1]).abs()<1e-6);
+        assert!((b[0]-a[0]-0.2).abs()<1e-6);
+    }
 
     #[test]
     fn bridge_ik_uses_builder_core_solver() {

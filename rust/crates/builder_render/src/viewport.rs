@@ -100,7 +100,18 @@ impl ViewportRenderer {
             scene,
             &self.pipeline.joint_palette_bind_group_layout,
             &self.pipeline.model_bind_group_layout,
+            &self.pipeline.material_bind_group_layout,
         )
+    }
+
+    pub fn apply_scene_web_preset(&self, scene: &mut GpuScene, rotations: &[(String,[f32;3])]) -> Result<usize,String> {
+        let matched = scene.skeleton_pose.apply_web_preset(rotations)?;
+        scene.upload_current_palette(&self.context.queue)?;
+        Ok(matched)
+    }
+
+    pub fn set_scene_material_color(&self, scene: &mut GpuScene, name: &str, color: Option<u32>) -> Result<(), String> {
+        scene.set_material_color(&self.context.queue, name, color)
     }
 
     pub fn set_scene_model_transform(
@@ -224,6 +235,7 @@ impl ViewportRenderer {
                 pass.set_bind_group(1, &scene.joint_palette_bind_group, &[]);
                 pass.set_bind_group(2, &scene.model_bind_group, &[]);
                 for mesh in &scene.meshes {
+                    pass.set_bind_group(3, &mesh.material_bind_group, &[]);
                     pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                     pass.set_index_buffer(
                         mesh.index_buffer.slice(..),
@@ -297,7 +309,7 @@ impl ViewportRenderer {
             .map_err(|_| "Viewport readback timed out".to_owned())?
             .map_err(|error| format!("Viewport buffer map failed: {error}"))?;
 
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().map_err(|error| format!("Viewport mapped range failed: {error:?}"))?;
         let mut pixels =
             Vec::with_capacity(unpadded_bytes_per_row * self.height as usize);
         for row in mapped.chunks(padded_bytes_per_row).take(self.height as usize) {
@@ -375,7 +387,7 @@ impl ViewportRenderer {
             .map_err(|_| "Depth readback timed out".to_owned())?
             .map_err(|error| format!("Depth buffer map failed: {error}"))?;
 
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().map_err(|error| format!("Depth mapped range failed: {error:?}"))?;
         let mut depth = Vec::with_capacity(self.width as usize * self.height as usize);
         for row in mapped.chunks(padded_bytes_per_row).take(self.height as usize) {
             for chunk in row[..unpadded_bytes_per_row].chunks_exact(bytes_per_pixel) {

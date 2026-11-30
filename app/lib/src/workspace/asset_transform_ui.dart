@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 
 import 'builder_workspace.dart';
 import 'native_viewport_controller.dart';
@@ -30,20 +31,19 @@ class AssetViewportGizmo extends StatefulWidget {
 }
 
 class AssetViewportGizmoState extends State<AssetViewportGizmo> {
-  NativeScreenPoint? _point;
   NativeSceneTransform? _base;
-  double _dragX = 0;
-  double _dragY = 0;
-  double _pendingMoveX = 0;
-  double _pendingMoveY = 0;
-  Future<void>? _moveFlush;
+  _TransformHandle? _dragHandle;
+  BuilderTool? _dragTool;
+  double _dragPixels = 0, _metersPerPixel = 0;
+  bool _scheduled = false;
+  int? _pointer;
 
   @override
   void initState() {
     super.initState();
     widget.viewport.addListener(_scheduleProjection);
     widget.workspace.addListener(_scheduleProjection);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshProjection());
+    _scheduleProjection();
   }
 
   @override
@@ -58,9 +58,11 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
       widget.workspace.addListener(_scheduleProjection);
     }
     if (oldWidget.sceneKey != widget.sceneKey) {
-      _point = null;
-      _scheduleProjection();
+      _base = null;
+      _dragHandle = null;
+      _pointer = null;
     }
+    _scheduleProjection();
   }
 
   @override
@@ -71,222 +73,207 @@ class AssetViewportGizmoState extends State<AssetViewportGizmo> {
   }
 
   void _scheduleProjection() {
-    if (!mounted) return;
+    if (!mounted || _scheduled) return;
+    _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refreshProjection());
+      _scheduled = false;
+      if (mounted) setState(() {});
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _refreshProjection() async {
-    final sceneKey = widget.sceneKey;
-    if (sceneKey == null || widget.workspace.tool == BuilderTool.select) {
-      if (mounted && _point != null) setState(() => _point = null);
-      return;
+  void _start(_TransformHandle handle, Size size) {
+    final key = widget.sceneKey;
+    if (key == null || widget.workspace.busy || widget.workspace.navigationLocked) return;
+    _base = widget.viewport.sceneTransform(key);
+    _dragHandle = handle;
+    _dragTool = widget.workspace.tool;
+    _dragPixels = 0;
+    final camera = widget.viewport.camera;
+    if (camera != null) {
+      final t = _base!;
+      final cy = math.cos(camera.yaw), sy = math.sin(camera.yaw);
+      final cp = math.cos(camera.pitch), sp = math.sin(camera.pitch);
+      final depth = camera.distance -
+          ((t.tx-camera.targetX)*sy*cp + (t.ty-camera.targetY)*sp + (t.tz-camera.targetZ)*cy*cp);
+      _metersPerPixel = 2 * math.max(.01,depth) * math.tan(math.pi/8) / math.max(1,size.height);
+    } else {
+      _metersPerPixel = .001;
     }
-    final transform = widget.viewport.sceneTransform(sceneKey);
-    final point = await widget.viewport.projectWorldPoint(
-      x: transform.tx,
-      y: transform.ty,
-      z: transform.tz,
-    );
-    if (!mounted || widget.sceneKey != sceneKey) return;
-    setState(() => _point = point);
-  }
-
-  void _start() {
-    final sceneKey = widget.sceneKey;
-    if (sceneKey == null) return;
-    _base = widget.viewport.sceneTransform(sceneKey);
-    _dragX = 0;
-    _dragY = 0;
-    _pendingMoveX = 0;
-    _pendingMoveY = 0;
     widget.onGestureStart();
   }
 
-  void _update(DragUpdateDetails details, Size logicalSize) {
-    final base = _base;
-    final sceneKey = widget.sceneKey;
-    if (base == null || sceneKey == null) return;
-
-    _dragX += details.delta.dx;
-    _dragY += details.delta.dy;
-
-    switch (widget.workspace.tool) {
+  void _update(Offset delta) {
+    final base = _base, handle = _dragHandle;
+    if (base == null || handle == null || widget.sceneKey == null) return;
+    _dragPixels += delta.dx*handle.direction.dx + delta.dy*handle.direction.dy;
+    final axis = handle.axis;
+    switch (_dragTool) {
       case BuilderTool.move:
-        final scaleX = widget.viewport.physicalWidth / logicalSize.width;
-        final scaleY = widget.viewport.physicalHeight / logicalSize.height;
-        _pendingMoveX += details.delta.dx * scaleX;
-        _pendingMoveY += details.delta.dy * scaleY;
-        _ensureMoveFlush();
-        return;
-      case BuilderTool.rotate:
-        widget.onChanged(
-          base.copyWith(
-            rx: base.rx - _dragY * 0.012,
-            ry: base.ry + _dragX * 0.012,
-          ),
-        );
-        return;
-      case BuilderTool.scale:
-        final factor = math.exp(-_dragY * 0.008);
-        widget.onChanged(
-          base.copyWith(
-            scale: (base.scale * factor).clamp(0.05, 8.0).toDouble(),
-          ),
-        );
-        return;
-      case BuilderTool.select:
-        return;
-    }
-  }
-
-  void _ensureMoveFlush() {
-    if (_moveFlush != null ||
-        (_pendingMoveX.abs() < 0.001 && _pendingMoveY.abs() < 0.001)) {
-      return;
-    }
-    final future = _flushMove();
-    _moveFlush = future;
-    unawaited(
-      future.whenComplete(() {
-        _moveFlush = null;
-        if (_pendingMoveX.abs() >= 0.001 || _pendingMoveY.abs() >= 0.001) {
-          _ensureMoveFlush();
-        }
-      }),
-    );
-  }
-
-  Future<void> _flushPendingMove() async {
-    while (_moveFlush != null ||
-        _pendingMoveX.abs() >= 0.001 ||
-        _pendingMoveY.abs() >= 0.001) {
-      _ensureMoveFlush();
-      final active = _moveFlush;
-      if (active != null) {
-        await active;
-      } else {
+        final shift = _dragPixels * _metersPerPixel / math.max(.15,handle.foreshortening);
+        widget.onChanged(base.copyWith(
+          tx: base.tx + (axis == 0 ? shift : 0),
+          ty: base.ty + (axis == 1 ? shift : 0),
+          tz: base.tz + (axis == 2 ? shift : 0)));
         break;
-      }
+      case BuilderTool.rotate:
+        final angle = _dragPixels * .014;
+        widget.onChanged(base.copyWith(
+          rx: base.rx + (axis == 0 ? angle : 0),
+          ry: base.ry + (axis == 1 ? angle : 0),
+          rz: base.rz + (axis == 2 ? angle : 0)));
+        break;
+      case BuilderTool.scale:
+        // The native print transform intentionally uses uniform scale.
+        widget.onChanged(base.copyWith(scale:(base.scale*math.exp(_dragPixels*.012)).clamp(.05,8).toDouble()));
+        break;
+      default: break;
     }
+    // Repaint the handle immediately from the requested transform, not the
+    // last completed GPU readback.
+    if (mounted) setState(() {});
   }
 
-  Future<void> _flushMove() async {
-    final sceneKey = widget.sceneKey;
-    if (sceneKey == null) return;
-    final current = widget.viewport.sceneTransform(sceneKey);
-    final dx = _pendingMoveX;
-    final dy = _pendingMoveY;
-    _pendingMoveX = 0;
-    _pendingMoveY = 0;
-
-    final delta = await widget.viewport.screenDragWorldDeltaAt(
-      x: current.tx,
-      y: current.ty,
-      z: current.tz,
-      deltaX: dx,
-      deltaY: dy,
-    );
-    if (delta == null || widget.sceneKey != sceneKey) return;
-
-    widget.onChanged(
-      current.copyWith(
-        tx: current.tx + delta.x,
-        ty: current.ty + delta.y,
-        tz: current.tz + delta.z,
-      ),
-    );
-  }
-
-  Future<void> _finish() async {
-    await _flushPendingMove();
-    _base = null;
-    widget.onGestureEnd();
-    await _refreshProjection();
-  }
-
-  Future<void> _cancel() async {
-    _pendingMoveX = 0;
-    _pendingMoveY = 0;
-    await _moveFlush;
-    _base = null;
-    widget.onGestureCancel();
-    await _refreshProjection();
+  void _finish({bool cancel = false}) {
+    if (_base == null) return;
+    _base = null; _dragHandle = null; _dragTool = null; _pointer = null;
+    if (cancel) { widget.onGestureCancel(); } else { widget.onGestureEnd(); }
+    _scheduleProjection();
   }
 
   @override
   Widget build(BuildContext context) {
-    final point = _point;
-    final sceneKey = widget.sceneKey;
+    final camera = widget.viewport.camera;
     final tool = widget.workspace.tool;
-    if (sceneKey == null ||
-        point == null ||
-        !point.visible ||
-        tool == BuilderTool.select ||
-        widget.viewport.physicalWidth <= 0 ||
-        widget.viewport.physicalHeight <= 0) {
-      return const SizedBox.shrink();
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final x =
-            point.x * constraints.maxWidth / widget.viewport.physicalWidth;
-        final y =
-            point.y * constraints.maxHeight / widget.viewport.physicalHeight;
-        final colors = Theme.of(context).colorScheme;
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned(
-              left: x - 32,
-              top: y - 32,
-              width: 64,
-              height: 64,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (_) => _start(),
-                onPanUpdate: (details) => _update(
-                  details,
-                  Size(constraints.maxWidth, constraints.maxHeight),
-                ),
-                onPanEnd: (_) => unawaited(_finish()),
-                onPanCancel: () => unawaited(_cancel()),
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: colors.surface.withValues(alpha: 0.12),
-                    border: Border.all(
-                      color: colors.primary.withValues(alpha: 0.85),
-                      width: 1.6,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.primary.withValues(alpha: 0.18),
-                        blurRadius: 14,
-                      ),
-                    ],
-                  ),
-                  child: Icon(
-                    switch (tool) {
-                      BuilderTool.move => Icons.open_with_rounded,
-                      BuilderTool.rotate => Icons.rotate_right_rounded,
-                      BuilderTool.scale => Icons.aspect_ratio_rounded,
-                      _ => Icons.ads_click_rounded,
-                    },
-                    color: colors.primary,
-                    size: 22,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
+    final key = widget.sceneKey;
+    final transform = key == null ? null : widget.viewport.sceneTransform(key);
+    final p = transform == null ? null : widget.viewport.projectWorldPointLocal(x:transform.tx,y:transform.ty,z:transform.tz);
+    if (key == null || p == null || (!p.visible && _pointer == null) || camera == null || widget.workspace.busy ||
+        tool == BuilderTool.select || widget.workspace.panActive ||
+        widget.viewport.physicalWidth <= 0 || widget.viewport.physicalHeight <= 0) return const SizedBox.shrink();
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = Size(constraints.maxWidth,constraints.maxHeight);
+      final origin = Offset(p.x*size.width/widget.viewport.physicalWidth,
+        p.y*size.height/widget.viewport.physicalHeight);
+      final handles = _transformHandles(tool,camera.yaw,camera.pitch);
+      return Stack(fit: StackFit.expand,children:[
+        IgnorePointer(child: CustomPaint(painter:_TransformGizmoPainter(origin,handles,tool,camera.yaw,camera.pitch))),
+        for (final h in handles)
+          Positioned(key: ValueKey('gizmo-${tool.name}-${h.axis}'),
+            left:origin.dx+h.tip.dx-20,top:origin.dy+h.tip.dy-20,width:40,height:40,
+            child: Tooltip(message: tool == BuilderTool.scale ? 'Uniform scale' :
+                '${tool == BuilderTool.move ? "Move" : "Rotate"} ${["X","Y","Z"][h.axis]}',
+              child: MouseRegion(cursor: _pointer != null ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (event) {
+                    if (_pointer != null || (event.buttons & kPrimaryButton) == 0) return;
+                    _start(h,size);
+                    if (_base != null) {
+                      _pointer = event.pointer;
+                      setState(() {});
+                    }
+                  },
+                  onPointerMove: (event) {
+                    if (event.pointer == _pointer) _update(event.delta);
+                  },
+                  onPointerUp: (event) {
+                    if (event.pointer == _pointer) _finish();
+                  },
+                  onPointerCancel: (event) {
+                    if (event.pointer == _pointer) _finish(cancel:true);
+                  },
+                  child: const SizedBox.expand(),
+                )))),
+      ]);
+    });
   }
+}
+
+const _gizmoColors = [Color(0xfff44336),Color(0xff4caf50),Color(0xff42a5f5)];
+
+class _TransformHandle {
+  const _TransformHandle(this.axis,this.tip,this.direction,this.foreshortening);
+  final int axis;
+  final Offset tip,direction;
+  final double foreshortening;
+}
+
+List<Offset> _projectedAxes(double yaw,double pitch) {
+  final cy=math.cos(yaw),sy=math.sin(yaw),cp=math.cos(pitch),sp=math.sin(pitch);
+  return [Offset(cy,sy*sp),Offset(0,-cp),Offset(-sy,cy*sp)];
+}
+
+List<_TransformHandle> _transformHandles(BuilderTool tool,double yaw,double pitch) {
+  final axes=_projectedAxes(yaw,pitch);
+  if (tool == BuilderTool.scale) {
+    return const [_TransformHandle(-1,Offset(32,-32),Offset(.7071,-.7071),1)];
+  }
+  final result=<_TransformHandle>[];
+  for(var axis=0;axis<3;axis++) {
+    if (tool == BuilderTool.move) {
+      final v=axes[axis];
+      if(v.distance<.15) continue;
+      final unit=v/v.distance;
+      result.add(_TransformHandle(axis,unit*52,unit,v.distance));
+    } else {
+      final a=axes[(axis+1)%3],b=axes[(axis+2)%3];
+      final angle=.35+axis*1.6;
+      final tip=(a*math.cos(angle)+b*math.sin(angle))*48;
+      final tangent=a*(-math.sin(angle))+b*math.cos(angle);
+      if(tangent.distance<.08) continue;
+      result.add(_TransformHandle(axis,tip,tangent/tangent.distance,1));
+    }
+  }
+  return result;
+}
+
+class _TransformGizmoPainter extends CustomPainter {
+  _TransformGizmoPainter(this.origin,this.handles,this.tool,this.yaw,this.pitch);
+  final Offset origin;
+  final List<_TransformHandle> handles;
+  final BuilderTool tool;
+  final double yaw,pitch;
+  @override
+  void paint(Canvas canvas,Size size) {
+    final axes=_projectedAxes(yaw,pitch);
+    if(tool==BuilderTool.rotate) {
+      for(var axis=0;axis<3;axis++) {
+        final path=Path();
+        final a=axes[(axis+1)%3], b=axes[(axis+2)%3];
+        for(var i=0;i<=64;i++) {
+          final angle=i*2*math.pi/64;
+          final p=origin+(a*math.cos(angle)+b*math.sin(angle))*48;
+          if(i==0) { path.moveTo(p.dx,p.dy); } else { path.lineTo(p.dx,p.dy); }
+        }
+        canvas.drawPath(path,Paint()..color=_gizmoColors[axis]..strokeWidth=2..style=PaintingStyle.stroke);
+      }
+    }
+    for(final h in handles) {
+      final color=h.axis<0?const Color(0xffe0d6ff):_gizmoColors[h.axis];
+      final p=origin+h.tip;
+      final paint=Paint()..color=color..strokeWidth=3..strokeCap=StrokeCap.round;
+      if(tool!=BuilderTool.rotate) canvas.drawLine(origin,p,paint);
+      if(tool==BuilderTool.move) {
+        final perp=Offset(-h.direction.dy,h.direction.dx);
+        canvas.drawPath(Path()..moveTo(p.dx,p.dy)..lineTo((p-h.direction*12+perp*6).dx,(p-h.direction*12+perp*6).dy)
+          ..lineTo((p-h.direction*12-perp*6).dx,(p-h.direction*12-perp*6).dy)..close(),Paint()..color=color);
+      } else if(tool==BuilderTool.scale) {
+        canvas.drawRect(Rect.fromCenter(center:p,width:11,height:11),Paint()..color=color);
+      } else {
+        canvas.drawCircle(p,6,Paint()..color=color);
+      }
+      final label=TextPainter(text:TextSpan(text:h.axis<0?'S':["X","Y","Z"][h.axis],
+        style:TextStyle(color:color,fontSize:11,fontWeight:FontWeight.w900,
+          shadows:const [Shadow(color:Colors.black,blurRadius:4)])),textDirection:TextDirection.ltr)..layout();
+      final labelPos=p+(h.tip.distance>0?h.tip/h.tip.distance*13:const Offset(12,0));
+      label.paint(canvas,labelPos-Offset(label.width/2,label.height/2));
+    }
+    canvas.drawCircle(origin,4,Paint()..color=Colors.white);
+    canvas.drawCircle(origin,4,Paint()..color=Colors.black54..style=PaintingStyle.stroke..strokeWidth=1);
+  }
+  @override
+  bool shouldRepaint(covariant _TransformGizmoPainter oldDelegate)=>true;
 }
 
 class AssetTransformPanel extends StatelessWidget {

@@ -116,7 +116,8 @@ fn decode_binary_stl(bytes: &[u8], scale: f32) -> Result<RenderMesh, String> {
     }
 
     Ok(RenderMesh {
-        name: "stl_mesh".to_owned(),
+        material: Default::default(),
+                name: "stl_mesh".to_owned(),
         vertices,
         indices,
         skinned: false,
@@ -179,7 +180,8 @@ fn decode_ascii_stl(bytes: &[u8], scale: f32) -> Result<RenderMesh, String> {
     }
 
     Ok(RenderMesh {
-        name: "stl_mesh".to_owned(),
+        material: Default::default(),
+                name: "stl_mesh".to_owned(),
         vertices,
         indices,
         skinned: false,

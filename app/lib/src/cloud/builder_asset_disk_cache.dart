@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -38,24 +39,27 @@ final class BuilderAssetDiskCache {
   final Map<String, Future<CachedBuilderAsset>> _inFlight = {};
   final Map<String, Set<String>> _knownFiles = {};
 
-  Future<CachedBuilderAsset> getOrDownload(BuilderAssetChoice choice) {
+  Future<CachedBuilderAsset> getOrDownload(BuilderAssetChoice choice, {void Function(String)? onProgress}) {
     final key = choice.selectionKey;
     return _inFlight.putIfAbsent(
       key,
-      () => _getOrDownload(choice).whenComplete(
-        () => _inFlight.remove(key),
+      () => _getOrDownload(choice, onProgress: onProgress).whenComplete(
+        () { _inFlight.remove(key); },
       ),
     );
   }
 
   Future<CachedBuilderAsset> _getOrDownload(
-    BuilderAssetChoice choice,
-  ) async {
+    BuilderAssetChoice choice, {
+    void Function(String)? onProgress,
+  }) async {
+    onProgress?.call('Authorizing protected model…');
     final resolved = await _resolver.resolve(
       assetId: choice.assetId,
       kind: 'model',
       variationId: choice.variationId,
-    );
+    ).timeout(const Duration(seconds: 30), onTimeout: () =>
+      throw TimeoutException('Model authorization did not respond. Check your connection and retry.'));
 
     final sourceFormat = _sourceFormat(choice);
     final extension = _safeExtension(sourceFormat);
@@ -68,6 +72,7 @@ final class BuilderAssetDiskCache {
     final file = File('${directory.path}/$digest.$extension');
 
     if (await file.exists() && await file.length() > 0) {
+      onProgress?.call('Using cached model');
       _remember(choice.selectionKey, file);
       return CachedBuilderAsset(
         choice: choice,
@@ -79,26 +84,55 @@ final class BuilderAssetDiskCache {
       );
     }
 
-    final response = await _httpClient.get(resolved.uri);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpException(
-        'Builder asset download failed with HTTP ${response.statusCode}.',
-        uri: resolved.uri,
-      );
-    }
-    if (response.bodyBytes.isEmpty) {
-      throw const FileSystemException(
-        'Builder asset download returned an empty file.',
-      );
-    }
-
+    onProgress?.call('Connecting to model storage…');
     final temp = File('${file.path}.part');
-    await temp.writeAsBytes(response.bodyBytes, flush: true);
-
-    if (await file.exists()) {
-      await file.delete();
+    // Bound both connection and idle read time. Never include signed URLs in
+    // diagnostics, and never promote a partial download to the cache.
+    try {
+      final response = await _httpClient.send(http.Request('GET', resolved.uri))
+          .timeout(const Duration(seconds: 30), onTimeout: () =>
+            throw TimeoutException('Model storage did not respond. Retry the product.'));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        // Cancel the response stream without waiting for the whole error body.
+        final sub = response.stream.listen((_) {});
+        await sub.cancel();
+        throw HttpException('Builder asset download failed with HTTP ${response.statusCode}.');
+      }
+      final total = response.contentLength;
+      var received = 0;
+      final clock = Stopwatch()..start();
+      final sink = temp.openWrite();
+      try {
+        await for (final chunk in response.stream.timeout(const Duration(seconds: 30))) {
+          if (clock.elapsed > const Duration(minutes: 5)) {
+            throw TimeoutException('Model download exceeded five minutes. Retry on a faster connection.');
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final mb = (received / 1048576).toStringAsFixed(1);
+          onProgress?.call(total != null && total > 0
+              ? 'Downloading model · ${(received * 100 / total).clamp(0, 100).round()}%'
+              : 'Downloading model · $mb MB');
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (received == 0 || (total != null && received != total)) {
+        throw const FileSystemException('Incomplete model download. Retry the product.');
+      }
+      if (await file.exists()) await file.delete();
+      await temp.rename(file.path);
+    } catch (error) {
+      if (await temp.exists()) await temp.delete();
+      if (error is TimeoutException) {
+        throw TimeoutException('Model download timed out. Check the internet connection and retry.');
+      }
+      if (error is http.ClientException || error is SocketException) {
+        throw const HttpException('Unable to download model. Check the network and retry.');
+      }
+      rethrow;
     }
-    await temp.rename(file.path);
     _remember(choice.selectionKey, file);
 
     return CachedBuilderAsset(

@@ -117,6 +117,7 @@ mod tests {
     fn removes_invalid_and_degenerate_triangles() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "repair".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -146,6 +147,7 @@ mod tests {
     fn drops_meshes_with_no_valid_triangles() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "empty".into(),
                 vertices: vec![RenderVertex::default(); 3],
                 indices: vec![0, 0, 0],

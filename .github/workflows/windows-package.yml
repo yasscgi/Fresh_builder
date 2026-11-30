@@ -1,0 +1,41 @@
+name: Fresh Builder Windows Package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'rust/**'
+      - 'scripts/build_windows.ps1'
+      - '.github/workflows/windows-package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install Flutter stable
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Validate and package Windows
+        shell: pwsh
+        run: ./scripts/build_windows.ps1 -Configuration Release
+      - name: Upload portable Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreshBuilder-Windows-x64
+          path: dist/FreshBuilder-Windows-x64-Release.zip
+          if-no-files-found: error
+          retention-days: 14

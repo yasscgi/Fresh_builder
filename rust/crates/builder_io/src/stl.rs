@@ -19,6 +19,7 @@ pub fn encode_binary_stl(scene: &RenderScene) -> Result<Vec<u8>, String> {
         .into_iter()
         .sum::<usize>();
 
+    if triangle_count == 0 { return Err("Cannot encode STL without triangles".into()); }
     if triangle_count > u32::MAX as usize {
         return Err("STL triangle count exceeds u32 capacity".to_owned());
     }
@@ -63,6 +64,7 @@ fn vertex_position(
 ) -> Result<[f32; 3], String> {
     mesh.vertices
         .get(index as usize)
+        .filter(|vertex| vertex.position.iter().all(|v| v.is_finite() && (*v * 1000.0).is_finite()))
         .map(|vertex| vertex.position)
         .ok_or_else(|| {
             format!(
@@ -108,6 +110,7 @@ mod tests {
     fn encodes_one_binary_stl_triangle() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "triangle".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
@@ -129,6 +132,7 @@ mod tests {
     fn exports_engine_meters_as_stl_millimeters() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "unit".into(),
                 vertices: vec![
                     RenderVertex { position: [0.1, 0.0, 0.0], ..RenderVertex::default() },
@@ -150,6 +154,7 @@ mod tests {
     fn rejects_non_triangle_index_buffers() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "bad".into(),
                 vertices: vec![RenderVertex::default(); 4],
                 indices: vec![0, 1, 2, 3],

@@ -367,3 +367,108 @@ List<double> _vec3(Object? value, {required List<double> fallback}) {
 
 String _normalizeBone(String value) =>
     value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+
+// Shared web Builder Mixamo semantic aliases. Exact authored rig mappings
+// take priority over normalized name matching.
+const _presetBoneAliases = <String,List<String>>{
+  'hips': ['mixamorigHips', 'Hips', 'Pelvis', 'RootHips'],
+  'spine': ['mixamorigSpine', 'Spine', 'Spine0', 'Spine01'],
+  'spine1': ['mixamorigSpine1', 'Spine1', 'MidSpine', 'MiddleSpine'],
+  'chest': ['mixamorigSpine2', 'Chest', 'UpperChest', 'Spine2', 'Spine02', 'Spine03'],
+  'neck': ['mixamorigNeck', 'Neck', 'Neck1'],
+  'head': ['mixamorigHead', 'Head'],
+  'leftEar1': ['mixamorigLeftEar1', 'LeftEar1', 'LeftEar', 'Ear1L', 'EarL'],
+  'leftEar2': ['mixamorigLeftEar2', 'LeftEar2', 'LeftEarTip', 'EarTipL'],
+  'rightEar1': ['mixamorigRightEar1', 'RightEar1', 'RightEar', 'Ear1R', 'EarR'],
+  'rightEar2': ['mixamorigRightEar2', 'RightEar2', 'RightEarTip', 'EarTipR'],
+  'tail1': ['mixamorigTail1', 'Tail1', 'Tail01'],
+  'tail2': ['mixamorigTail2', 'Tail2', 'Tail02'],
+  'tail3': ['mixamorigTail3', 'Tail3', 'Tail03'],
+  'tail4': ['mixamorigTail4', 'Tail4', 'Tail04'],
+  'tail5': ['mixamorigTail5', 'Tail5', 'Tail05'],
+  'tail6': ['mixamorigTail6', 'Tail6', 'Tail06'],
+  'tail7': ['mixamorigTail7', 'Tail7', 'Tail07'],
+  'tail8': ['mixamorigTail8', 'Tail8', 'Tail08'],
+  'leftShoulder': ['mixamorigLeftShoulder', 'LeftShoulder', 'ShoulderL', 'LShoulder', 'ClavicleL', 'LeftClavicle'],
+  'leftUpperArm': ['mixamorigLeftArm', 'LeftArm', 'LeftUpperArm', 'UpperArmL', 'LUpperArm', 'ArmL'],
+  'leftLowerArm': ['mixamorigLeftForeArm', 'LeftForeArm', 'LeftLowerArm', 'ForeArmL', 'LowerArmL', 'LForeArm'],
+  'leftHand': ['mixamorigLeftHand', 'LeftHand', 'HandL', 'LHand', 'WristL'],
+  'rightShoulder': ['mixamorigRightShoulder', 'RightShoulder', 'ShoulderR', 'RShoulder', 'ClavicleR', 'RightClavicle'],
+  'rightUpperArm': ['mixamorigRightArm', 'RightArm', 'RightUpperArm', 'UpperArmR', 'RUpperArm', 'ArmR'],
+  'rightLowerArm': ['mixamorigRightForeArm', 'RightForeArm', 'RightLowerArm', 'ForeArmR', 'LowerArmR', 'RForeArm'],
+  'rightHand': ['mixamorigRightHand', 'RightHand', 'HandR', 'RHand', 'WristR'],
+  'leftUpperLeg': ['mixamorigLeftUpLeg', 'LeftUpLeg', 'LeftUpperLeg', 'UpperLegL', 'ThighL', 'LThigh'],
+  'leftLowerLeg': ['mixamorigLeftLeg', 'LeftLeg', 'LeftLowerLeg', 'LowerLegL', 'CalfL', 'LCalf', 'ShinL'],
+  'leftFoot': ['mixamorigLeftFoot', 'LeftFoot', 'FootL', 'LFoot', 'AnkleL'],
+  'leftToe': ['mixamorigLeftToeBase', 'LeftToeBase', 'LeftToe', 'ToeL', 'LToe'],
+  'rightUpperLeg': ['mixamorigRightUpLeg', 'RightUpLeg', 'RightUpperLeg', 'UpperLegR', 'ThighR', 'RThigh'],
+  'rightLowerLeg': ['mixamorigRightLeg', 'RightLeg', 'RightLowerLeg', 'LowerLegR', 'CalfR', 'RCalf', 'ShinR'],
+  'rightFoot': ['mixamorigRightFoot', 'RightFoot', 'FootR', 'RFoot', 'AnkleR'],
+  'rightToe': ['mixamorigRightToeBase', 'RightToeBase', 'RightToe', 'ToeR', 'RToe'],
+};
+String _presetNormalize(String name) {
+  var s = _normalizeBone(name);
+  for (var i=0;i<3;i++) {
+    final next=s.replaceFirst(RegExp(r'^(armature|mixamorig|skeleton|def|org)'), '');
+    if (s==next) break;
+    s=next;
+  }
+  return s;
+}
+
+Map<String,List<double>> resolvePresetRotations({
+  required BuilderCloudData? data,
+  required List<String> jointNames,
+  required JsonMap pose,
+}) {
+  if (pose['format'] != 'freshstl_pose_v1') {
+    throw const FormatException('Unsupported native pose format');
+  }
+  final names=jointNames.where((n)=>!n.startsWith('__freshstl_bind_')).toList();
+  final authored=<String,String>{};
+  for (final rig in _authoredRigMaps(data)) {
+    final raw=rig['bones'];
+    if (raw is List) {
+      for (final item in raw) {
+        final row=jsonMap(item);
+        final semantic=_firstString(row,['semantic','semanticName','id','name']);
+        final source=_firstString(row,['source_name','sourceName','source','bone','bone_name','boneName']);
+        if(semantic!=null && source!=null && names.contains(source)) {
+          authored.putIfAbsent(semantic.toLowerCase(),()=>source);
+        }
+      }
+    }
+  }
+  String? resolve(String semantic) {
+    final direct=authored[semantic.toLowerCase()];
+    if(direct!=null) return direct;
+    final options=_presetBoneAliases[semantic] ?? [semantic];
+    for(final alias in options) {
+      final key=_presetNormalize(alias);
+      for(final name in names) {
+        if(_presetNormalize(name)==key) return name;
+      }
+    }
+    return null;
+  }
+  final out=<String,List<double>>{};
+  final bones=jsonMap(pose['bones']);
+  for(final entry in bones.entries) {
+    final values=jsonMap(entry.value)['rotation'];
+    if(values is! List || values.length!=3 || values.any((v)=>v is! num || !v.isFinite)) continue;
+    final bone=resolve(entry.key);
+    if(bone!=null) out[bone]=values.map((v)=>(v as num).toDouble()).toList();
+  }
+  // Legacy two-spine rigs reuse Spine1 for chest when no Spine2 exists.
+  if (bones.containsKey('chest') && resolve('chest')==null) {
+    final bone=resolve('spine1');
+    final values=jsonMap(bones['chest'])['rotation'];
+    if (bone!=null && values is List && values.length==3 && values.every((v)=>v is num && v.isFinite)) {
+      out[bone]=values.map((v)=>(v as num).toDouble()).toList();
+    }
+  }
+  if(out.isEmpty && bones.isNotEmpty) throw const FormatException('Pose does not match any loaded character bones');
+  if(bones.isEmpty) throw const FormatException('Pose has no bone rotations');
+  return out;
+}

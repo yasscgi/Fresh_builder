@@ -7,7 +7,8 @@ abstract final class FreshSupabaseBootstrap {
   );
 
   static const publishableKey =
-      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY',
+        defaultValue: 'sb_publishable_yONciYSkr1fBxZhrv6F2Rg_x186WUro');
 
   static bool _initialized = false;
 

@@ -48,6 +48,9 @@ pub fn decode_gltf_scene(path: impl AsRef<Path>, meters_per_unit: f32) -> Result
 
     for mesh in document.meshes() {
         for (primitive_index, primitive) in mesh.primitives().enumerate() {
+            if primitive.mode() != gltf::mesh::Mode::Triangles {
+                return Err(format!("Mesh {} primitive {primitive_index} is not a triangle list",mesh.index()));
+            }
             let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
 
             let positions: Vec<[f32; 3]> = reader
@@ -56,10 +59,14 @@ pub fn decode_gltf_scene(path: impl AsRef<Path>, meters_per_unit: f32) -> Result
                 .map(|p| [p[0] * scale, p[1] * scale, p[2] * scale])
                 .collect();
 
-            let normals: Vec<[f32; 3]> = reader
-                .read_normals()
+            let indices: Vec<u32> = reader.read_indices()
+                .map(|values| values.into_u32().collect())
+                .unwrap_or_else(|| (0..positions.len() as u32).collect());
+            // Preserve authored split/custom normals. Missing normals need
+            // area-weighted triangle normals, not the old constant up vector.
+            let normals: Vec<[f32; 3]> = reader.read_normals()
                 .map(|values| values.collect())
-                .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; positions.len()]);
+                .unwrap_or_else(|| smooth_normals(&positions,&indices));
 
             let uvs: Vec<[f32; 2]> = reader
                 .read_tex_coords(0)
@@ -94,12 +101,12 @@ pub fn decode_gltf_scene(path: impl AsRef<Path>, meters_per_unit: f32) -> Result
                 })
                 .collect();
 
-            let indices = reader
-                .read_indices()
-                .map(|values| values.into_u32().collect())
-                .unwrap_or_else(|| (0..positions.len() as u32).collect());
-
             meshes.push(RenderMesh {
+                material: builder_render::RenderMaterial {
+                    name: primitive.material().name().map(str::to_owned)
+                        .unwrap_or_else(|| primitive.material().index().map(|i| format!("Material {}", i + 1)).unwrap_or_else(|| "Default".into())),
+                    color: primitive.material().pbr_metallic_roughness().base_color_factor(),
+                },
                 name: mesh
                     .name()
                     .map(str::to_owned)
@@ -121,6 +128,25 @@ pub fn decode_gltf_scene(path: impl AsRef<Path>, meters_per_unit: f32) -> Result
         return Err(format!("{} contains no renderable mesh geometry", path.display()));
     }
     Ok(scene)
+}
+
+fn smooth_normals(positions: &[[f32;3]], indices: &[u32]) -> Vec<[f32;3]> {
+    let mut normals = vec![[0.0;3];positions.len()];
+    for face in indices.chunks_exact(3) {
+        let [a,b,c] = [face[0] as usize,face[1] as usize,face[2] as usize];
+        if [a,b,c].iter().any(|&i| i>=positions.len()) { continue; }
+        let u = std::array::from_fn::<_,3,_>(|i|positions[b][i]-positions[a][i]);
+        let v = std::array::from_fn::<_,3,_>(|i|positions[c][i]-positions[a][i]);
+        let n = [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+        if n.iter().any(|v|!v.is_finite()) { continue; }
+        for vertex in [a,b,c] { for axis in 0..3 { normals[vertex][axis]+=n[axis]; } }
+    }
+    for n in &mut normals {
+        let length=n.iter().map(|v|v*v).sum::<f32>().sqrt();
+        if length.is_finite() && length>1e-20 { for v in n { *v/=length; } }
+        else { *n=[0.0,1.0,0.0]; }
+    }
+    normals
 }
 
 fn scale_matrix_translation(mut matrix: [[f32; 4]; 4], scale: f32) -> [[f32; 4]; 4] {
@@ -147,6 +173,12 @@ fn normalize_weights(weights: [f32; 4]) -> [f32; 4] {
 mod tests {
     use super::{normalize_weights, scale_matrix_translation};
     use builder_render::identity_matrix;
+
+    #[test]
+    fn missing_normals_follow_actual_geometry() {
+        let n=super::smooth_normals(&[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],&[0,1,2]);
+        assert_eq!(n,vec![[0.,0.,1.];3]);
+    }
 
     #[test]
     fn skeleton_matrix_translation_uses_scene_unit_scale() {

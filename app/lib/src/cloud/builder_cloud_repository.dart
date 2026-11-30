@@ -10,6 +10,9 @@ final class BuilderCloudRepository {
   final SupabaseClient _client;
 
   Future<BuilderCloudData> loadBuilderData(String productId) async {
+    if (!await hasProductAccess(productId)) {
+      throw StateError('This account cannot open this Builder product.');
+    }
     final results = await Future.wait<Object?>([
       _loadConfig(productId),
       _loadCategories(productId),
@@ -31,10 +34,23 @@ final class BuilderCloudRepository {
       ),
     ]);
 
+    final categories=results[1] as List<BuilderCloudCategory>;
+    final assets=results[2] as List<BuilderCloudAsset>;
+    bool tester=false;
+    if(categories.any((c)=>c.uiConfig['testerOnly']==true)||assets.any((a)=>a.type=='curve_text'||a.metadata['curveText']!=null||a.variations.any((v)=>v.metadata['curveText']!=null))) {
+      final id=_client.auth.currentUser?.id;
+      if(id!=null){
+        final profile=await _client.from('profiles').select('role').eq('id',id).maybeSingle();
+        tester=['admin','tester'].contains(profile?['role']);
+      }
+    }
+    final visibleCategories=categories.where((c)=>tester||c.uiConfig['testerOnly']!=true).toList();
+    final hidden=categories.where((c)=>!visibleCategories.contains(c)).toList();
+    final visibleAssets=assets.where((a)=>tester||(!hidden.any((c)=>c.id==a.categoryId||c.slug==a.categorySlug)&&a.type!='curve_text'&&a.metadata['curveText']==null&&!a.variations.any((v)=>v.metadata['curveText']!=null))).toList();
     return BuilderCloudData(
       config: results[0] as BuilderCloudConfig?,
-      categories: results[1] as List<BuilderCloudCategory>,
-      assets: results[2] as List<BuilderCloudAsset>,
+      categories: visibleCategories,
+      assets: visibleAssets,
       articulatedChains: results[3] as List<JsonMap>,
       jointStandards: results[4] as List<JsonMap>,
       surfaceZones: results[5] as List<JsonMap>,
@@ -43,7 +59,7 @@ final class BuilderCloudRepository {
 
   Future<bool> hasProductAccess(String productId) async {
     final result = await _client.rpc(
-      'user_has_product_access',
+      'user_has_builder_preview_access',
       params: {'p_product_id': productId},
     );
     return result == true;

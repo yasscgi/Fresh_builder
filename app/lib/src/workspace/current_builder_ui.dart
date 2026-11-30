@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'builder_3d_icon.dart';
 
 class CurrentBuilderCategoryRail extends StatelessWidget {
   const CurrentBuilderCategoryRail({
@@ -16,7 +18,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      width: 88,
+      width: 92,
       padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
       decoration: BoxDecoration(
         color: colors.surface.withValues(alpha: 0.985),
@@ -26,7 +28,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 34,
+            blurRadius: 8,
             offset: const Offset(10, 0),
           ),
         ],
@@ -45,7 +47,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
               onTap: () => onSelect(index),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
-                constraints: const BoxConstraints(minHeight: 60),
+                constraints: const BoxConstraints(minHeight: 64),
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                 decoration: BoxDecoration(
                   gradient: active
@@ -68,7 +70,7 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
                       ? [
                           BoxShadow(
                             color: colors.primary.withValues(alpha: 0.26),
-                            blurRadius: 20,
+                            blurRadius: 4,
                           ),
                         ]
                       : null,
@@ -76,21 +78,17 @@ class CurrentBuilderCategoryRail extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      item.$1,
-                      size: 22,
-                      color: active ? Colors.white : colors.onSurfaceVariant,
-                    ),
+                    Builder3DIcon(Builder3DIcon.categoryName(item.$2), size: 38, fallback: item.$1, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                     const SizedBox(height: 5),
                     Text(
                       item.$2,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.w900,
-                        color: active ? Colors.white : colors.onSurfaceVariant,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: active ? colors.onPrimary : colors.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -170,20 +168,16 @@ class CurrentBuilderMobileCategoryNav extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    item.$1,
-                    size: 21,
-                    color: active ? Colors.white : colors.onSurfaceVariant,
-                  ),
+                  Builder3DIcon(Builder3DIcon.categoryName(item.$2), size: 29, fallback: item.$1, color: active ? colors.onPrimary : colors.onSurfaceVariant),
                   const SizedBox(height: 2),
                   Text(
                     item.$2,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 7.5,
+                      fontSize: 10,
                       fontWeight: FontWeight.w800,
-                      color: active ? Colors.white : colors.onSurfaceVariant,
+                      color: active ? colors.onPrimary : colors.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -284,14 +278,14 @@ class CurrentBuilderRigRail extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: tablet ? 18 : 16, color: active ? Colors.white : colors.onSurfaceVariant),
+            Builder3DIcon(label == 'IK' || label == 'FK' ? label.toLowerCase() : '', size: tablet ? 27 : 24, fallback: icon, color: active ? colors.onPrimary : colors.onSurfaceVariant),
             const SizedBox(height: 1),
             Text(
               label,
               style: TextStyle(
                 fontSize: tablet ? 9 : 8,
-                fontWeight: FontWeight.w900,
-                color: active ? Colors.white : colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                color: active ? colors.onPrimary : colors.onSurfaceVariant,
               ),
             ),
           ],
@@ -303,155 +297,136 @@ class CurrentBuilderRigRail extends StatelessWidget {
 
 enum CurrentBuilderViewPreset { front, back, left, right, top, bottom }
 
-class CurrentBuilderViewControls extends StatefulWidget {
+class CurrentBuilderViewControls extends StatelessWidget {
   const CurrentBuilderViewControls({
-    super.key,
-    required this.onView,
-    this.onOrbit,
-    this.disabled = false,
+    super.key, required this.onView, this.onOrbit, this.disabled = false,
+    this.yaw = 0, this.pitch = 0, this.onZoom, this.onFit, this.onPan,
+    this.panActive = false, this.onTogglePan,
   });
-
   final ValueChanged<CurrentBuilderViewPreset> onView;
   final void Function(double dx, double dy)? onOrbit;
-  final bool disabled;
-
-  @override
-  State<CurrentBuilderViewControls> createState() => _CurrentBuilderViewControlsState();
-}
-
-class _CurrentBuilderViewControlsState extends State<CurrentBuilderViewControls> {
-  Offset? _last;
-  double _dragDistance = 0;
-  bool _suppressSnap = false;
+  final bool disabled, panActive;
+  final double yaw, pitch;
+  final ValueChanged<double>? onZoom;
+  final VoidCallback? onFit, onTogglePan;
+  final void Function(double dx, double dy)? onPan;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return IgnorePointer(
-      ignoring: widget.disabled,
-      child: AnimatedOpacity(
-        opacity: widget.disabled ? 0.45 : 1,
-        duration: const Duration(milliseconds: 120),
-        child: SizedBox(
-          width: 76,
-          height: 76,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              GestureDetector(
-                onPanStart: (details) {
-                  _last = details.localPosition;
-                  _dragDistance = 0;
-                  _suppressSnap = false;
+    final faces = _cubeFaces(yaw, pitch);
+    return IgnorePointer(ignoring: disabled, child: Opacity(
+      opacity: disabled ? .45 : 1,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Semantics(label: 'Camera cube. Drag to orbit; tap a face to snap.',
+            child: Tooltip(message: 'Drag to orbit · click a face',
+              child: GestureDetector(
+                key: const ValueKey('orientation-cube'),
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: onOrbit == null ? null : (details) => onOrbit!(details.delta.dx, details.delta.dy),
+                onTapUp: (details) {
+                  for (final face in faces.reversed) {
+                    if (face.path.contains(details.localPosition)) { onView(face.preset); return; }
+                  }
                 },
-                onPanUpdate: (details) {
-                  final previous = _last;
-                  if (previous == null) return;
-                  final delta = details.localPosition - previous;
-                  _last = details.localPosition;
-                  _dragDistance += delta.distance;
-                  widget.onOrbit?.call(delta.dx, delta.dy);
-                },
-                onPanEnd: (_) {
-                  _suppressSnap = _dragDistance > 5;
-                  _last = null;
-                },
-                onPanCancel: () {
-                  _suppressSnap = _dragDistance > 5;
-                  _last = null;
-                },
-                child: Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: colors.surface.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: colors.primary.withValues(alpha: 0.26)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.primary.withValues(alpha: 0.10),
-                        blurRadius: 18,
-                      ),
-                    ],
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Transform.rotate(
-                        angle: -0.14,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: 0.14),
-                            border: Border.all(color: colors.primary.withValues(alpha: 0.42)),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                        ),
-                      ),
-                      _face(context, 'TOP', Alignment.topCenter, CurrentBuilderViewPreset.top),
-                      _face(context, 'FRONT', Alignment.bottomCenter, CurrentBuilderViewPreset.front),
-                    ],
-                  ),
-                ),
+                child: DecoratedBox(decoration:BoxDecoration(
+                  borderRadius:BorderRadius.circular(13),
+                  gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:Theme.of(context).brightness==Brightness.light?const [Color(0xffffffff),Color(0xfff5f3ff)]:[colors.surfaceContainerHigh,colors.surface]),
+                  border:Border.all(color:colors.primary.withValues(alpha:.12))),
+                  child:CustomPaint(size: const Size(76,76), painter: _OrientationCubePainter(faces, colors))),
               ),
-              Positioned(top: 0, child: _arrow(context, Icons.keyboard_arrow_up_rounded, CurrentBuilderViewPreset.top)),
-              Positioned(bottom: 0, child: _arrow(context, Icons.keyboard_arrow_down_rounded, CurrentBuilderViewPreset.bottom)),
-              Positioned(left: 0, child: _arrow(context, Icons.keyboard_arrow_left_rounded, CurrentBuilderViewPreset.left)),
-              Positioned(right: 0, child: _arrow(context, Icons.keyboard_arrow_right_rounded, CurrentBuilderViewPreset.right)),
-            ],
+            )),
+          const SizedBox(height: 6),
+          _action(context,'zoom-in','Zoom in', onZoom == null ? null : () => onZoom!(1)),
+          const SizedBox(height: 6),
+          _action(context,'zoom-out','Zoom out', onZoom == null ? null : () => onZoom!(-1)),
+          const SizedBox(height: 6),
+          GestureDetector(
+            onPanUpdate: onPan == null ? null : (d) => onPan!(d.delta.dx, d.delta.dy),
+            child: _action(context,'pan','Pan · drag or toggle',onTogglePan, active: panActive),
           ),
-        ),
-      ),
-    );
+          const SizedBox(height: 6),
+          _action(context,'fit-view','Frame all models',onFit),
+        ]),
+    ));
   }
+  Widget _action(BuildContext context, String name, String label, VoidCallback? onTap, {bool active = false}) {
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(message: label, child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14),
+      child: Container(key:ValueKey('camera-action-$name'),width: 44, height: 44, decoration: BoxDecoration(
+        color: active ? colors.primaryContainer : colors.surface,
+        border:Border.all(color:colors.primary.withValues(alpha:active ? .65 : .12)),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow:[BoxShadow(color:colors.primary.withValues(alpha:.07),blurRadius:7,offset:const Offset(0,2))]),
+        child: Center(child:Builder3DIcon(name, size: 31)))));
+  }
+}
 
-  Widget _face(
-    BuildContext context,
-    String label,
-    Alignment alignment,
-    CurrentBuilderViewPreset preset,
-  ) {
-    return Align(
-      alignment: alignment,
-      child: InkWell(
-        onTap: () {
-          if (_suppressSnap) {
-            _suppressSnap = false;
-            _dragDistance = 0;
-            return;
-          }
-          widget.onView(preset);
-          _dragDistance = 0;
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 6.5,
-              fontWeight: FontWeight.w900,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+class _CubeFace {
+  _CubeFace(this.preset,this.path,this.center,this.depth);
+  final CurrentBuilderViewPreset preset;
+  final Path path;
+  final Offset center;
+  final double depth;
+}
 
-  Widget _arrow(
-    BuildContext context,
-    IconData icon,
-    CurrentBuilderViewPreset preset,
-  ) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(7),
-      onTap: () => widget.onView(preset),
-      child: SizedBox(
-        width: 20,
-        height: 20,
-        child: Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
-      ),
-    );
+// Same Y-up convention as ViewportCamera. The cube uses the actual
+// camera yaw and pitch, so faces rotate even during canvas navigation.
+List<_CubeFace> _cubeFaces(double yaw,double pitch) {
+  final sy = math.sin(yaw), cy = math.cos(yaw);
+  final sp = math.sin(pitch), cp = math.cos(pitch);
+  Offset project(List<double> v) => Offset(
+    38 + 22 * (cy*v[0]-sy*v[2]),
+    38 - 22 * (-sy*sp*v[0]+cp*v[1]-cy*sp*v[2]));
+  double depth(List<double> v) => sy*cp*v[0]+sp*v[1]+cy*cp*v[2];
+  final result = <_CubeFace>[];
+  void add(CurrentBuilderViewPreset preset, int axis, double sign) {
+    final normal = <double>[0,0,0];
+    normal[axis] = sign;
+    final z = depth(normal);
+    if (z <= .001) return;
+    final axes = [0,1,2]..remove(axis);
+    final corners = <Offset>[];
+    for (final pair in const [[-1.0,-1.0],[1.0,-1.0],[1.0,1.0],[-1.0,1.0]]) {
+      final p = <double>[0,0,0];
+      p[axis] = sign; p[axes[0]] = pair[0]; p[axes[1]] = pair[1];
+      corners.add(project(p));
+    }
+    final path = Path()..addPolygon(corners,true);
+    result.add(_CubeFace(preset,path,project(normal),z));
   }
+  add(CurrentBuilderViewPreset.front,2,1);
+  add(CurrentBuilderViewPreset.back,2,-1);
+  add(CurrentBuilderViewPreset.right,0,1);
+  add(CurrentBuilderViewPreset.left,0,-1);
+  add(CurrentBuilderViewPreset.top,1,1);
+  add(CurrentBuilderViewPreset.bottom,1,-1);
+  result.sort((a,b)=>a.depth.compareTo(b.depth));
+  return result;
+}
+
+class _OrientationCubePainter extends CustomPainter {
+  _OrientationCubePainter(this.faces,this.colors);
+  final List<_CubeFace> faces;
+  final ColorScheme colors;
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final face in faces) {
+      final active = face.depth > .97;
+      final light = colors.brightness == Brightness.light;
+      final faceColor = active ? const Color(0xff7c3aed) : light ? Color.lerp(const Color(0xffede9fe),Colors.white,face.depth)! : colors.primaryContainer;
+      canvas.drawPath(face.path, Paint()..color=faceColor);
+      canvas.drawPath(face.path, Paint()..style=PaintingStyle.stroke..strokeWidth=1.2..color=active?const Color(0xff6d28d9):colors.primary.withValues(alpha:.38));
+      if (face.depth < .26) continue;
+      canvas.save();
+      canvas.clipPath(face.path);
+      final text = TextPainter(text: TextSpan(text: face.preset.name.toUpperCase(),
+        style: TextStyle(color: active ? colors.onPrimary : colors.onPrimaryContainer,
+          fontSize: 9, fontWeight: FontWeight.w800)),textDirection: TextDirection.ltr)..layout();
+      text.paint(canvas, face.center-Offset(text.width/2,text.height/2));
+      canvas.restore();
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _OrientationCubePainter oldDelegate) => true;
 }

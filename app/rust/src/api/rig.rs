@@ -1,4 +1,6 @@
-use builder_core::{BuilderHistory, PoseState};
+use builder_core::BuilderHistory;
+#[cfg(test)]
+use builder_core::PoseState;
 use flutter_rust_bridge::frb;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -28,17 +30,21 @@ struct RigPose {
     mode: BridgeRigMode,
     selected_bone: Option<String>,
     selected_effector: Option<String>,
+    preset_name: Option<String>,
+    preset: BTreeMap<String, BridgeEuler>,
     fk: BTreeMap<String, BridgeEuler>,
     ik: BTreeMap<String, RigIkTarget>,
     hand_open: f32,
 }
 
-impl Default for RigPose {
-    fn default() -> Self {
+impl RigPose {
+    fn new() -> Self {
         Self {
             mode: BridgeRigMode::None,
             selected_bone: None,
             selected_effector: None,
+            preset_name: None,
+            preset: BTreeMap::new(),
             fk: BTreeMap::new(),
             ik: BTreeMap::new(),
             hand_open: 1.0,
@@ -88,6 +94,8 @@ pub struct BridgeRigPoseSnapshot {
     pub mode: BridgeRigMode,
     pub selected_bone: Option<String>,
     pub selected_effector: Option<String>,
+    pub preset_name: Option<String>,
+    pub preset: Vec<BridgeFkRotation>,
     pub fk: Vec<BridgeFkRotation>,
     pub ik: Vec<BridgeIkTarget>,
     pub hand_open: f32,
@@ -102,7 +110,7 @@ pub struct NativeRigSession {
 impl NativeRigSession {
     pub fn create() -> Self {
         Self {
-            history: Mutex::new(BuilderHistory::new(RigPose::default())),
+            history: Mutex::new(BuilderHistory::new(RigPose::new())),
             gesture_active: Mutex::new(false),
         }
     }
@@ -118,7 +126,7 @@ impl NativeRigSession {
             .history
             .lock()
             .map_err(|_| "Rig history lock was poisoned")?;
-        *history = BuilderHistory::new(RigPose::default());
+        *history = BuilderHistory::new(RigPose::new());
         *self
             .gesture_active
             .lock()
@@ -137,6 +145,8 @@ impl NativeRigSession {
             mode: pose.mode,
             selected_bone: pose.selected_bone.clone(),
             selected_effector: pose.selected_effector.clone(),
+            preset_name: pose.preset_name.clone(),
+            preset: pose.preset.iter().map(|(bone, rotation)| BridgeFkRotation { bone: bone.clone(), rotation: *rotation }).collect(),
             fk: pose
                 .fk
                 .iter()
@@ -158,6 +168,18 @@ impl NativeRigSession {
                 })
                 .collect(),
             hand_open: pose.hand_open,
+        })
+    }
+
+    /// Preset selection is a single committed operation, not one undo per bone.
+    pub fn apply_preset(&self, name: Option<String>, rotations: Vec<BridgeFkRotation>) -> Result<BridgeRigState, String> {
+        if rotations.iter().any(|r| r.bone.trim().is_empty() || [r.rotation.x,r.rotation.y,r.rotation.z].iter().any(|v| !v.is_finite())) {
+            return Err("Invalid preset bone rotation".into());
+        }
+        self.replace_committed(|pose| {
+            *pose = RigPose::new();
+            pose.preset_name = name;
+            pose.preset = rotations.into_iter().map(|r| (r.bone,r.rotation)).collect();
         })
     }
 
@@ -281,7 +303,8 @@ impl NativeRigSession {
         Ok(state_from_history(&history, false))
     }
 
-    pub fn pose_state(&self, rig_signature: Option<String>) -> Result<PoseState, String> {
+    #[cfg(test)]
+    fn pose_state(&self, rig_signature: Option<String>) -> Result<PoseState, String> {
         let history = self.history.lock().map_err(|_| "Rig history lock was poisoned")?;
         Ok(PoseState {
             rig_signature,
@@ -335,6 +358,23 @@ fn state_from_history(history: &BuilderHistory<RigPose>, gesture_active: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_is_one_undo_step_and_retained_in_custom_pose() {
+        let rig=NativeRigSession::create();
+        rig.apply_preset(Some("Wave".into()),vec![BridgeFkRotation { bone:"RightArm".into(),rotation:BridgeEuler{x:0.3,y:0.2,z:0.1} }]).unwrap();
+        assert_eq!(rig.pose_snapshot().unwrap().preset.len(),1);
+        rig.begin_gesture().unwrap();
+        rig.update_fk_rotation("RightArm".into(),0.2,0.0,0.0).unwrap();
+        rig.commit_gesture().unwrap();
+        rig.undo().unwrap();
+        assert_eq!(rig.pose_snapshot().unwrap().preset_name.as_deref(),Some("Wave"));
+        assert!(rig.pose_snapshot().unwrap().fk.is_empty());
+        rig.undo().unwrap();
+        assert!(rig.pose_snapshot().unwrap().preset.is_empty());
+        rig.redo().unwrap();
+        assert_eq!(rig.pose_snapshot().unwrap().preset.len(),1);
+    }
 
     #[test]
     fn fk_drag_commits_as_one_undo_step() {

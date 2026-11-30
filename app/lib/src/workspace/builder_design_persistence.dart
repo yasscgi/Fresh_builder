@@ -34,6 +34,7 @@ final class BuilderDesignPersistence {
             'category_id': entry.value.asset.categoryId,
             'category_slug': entry.value.asset.categorySlug,
             'role': entry.value.asset.role,
+            if(viewport.editableTextSettings.containsKey(entry.key)) 'text':Map<String,dynamic>.from(viewport.editableTextSettings[entry.key]!),
           },
       ],
       'asset_transforms': [
@@ -65,6 +66,10 @@ final class BuilderDesignPersistence {
               'selected_bone': snapshot.selectedBone,
               'selected_effector': snapshot.selectedEffector,
               'hand_open': snapshot.handOpen,
+              'preset_name': snapshot.presetName,
+              'preset': [for(final item in snapshot.preset) <String,dynamic>{
+                'bone':item.bone,'rotation':[item.rotation.x,item.rotation.y,item.rotation.z],
+              }],
               'fk': [
                 for (final item in snapshot.fk)
                   <String, dynamic>{
@@ -292,9 +297,9 @@ final class BuilderDesignPersistence {
       invalidIndices: report.invalidIndices,
       inconsistentWindingEdges: report.inconsistentWindingEdges,
       connectedComponents: report.connectedComponents,
-      sizeXmm: report.sizeXmm,
-      sizeYmm: report.sizeYmm,
-      sizeZmm: report.sizeZmm,
+      sizeXmm: report.sizeXMillimeters,
+      sizeYmm: report.sizeYMillimeters,
+      sizeZmm: report.sizeZMillimeters,
       watertight: report.watertight,
     );
   }
@@ -425,6 +430,7 @@ final class BuilderDesignSnapshot {
           sceneKey: sceneKey,
           assetId: assetId,
           variationId: row['variation_id']?.toString(),
+          text:row['text'] is Map?jsonMap(row['text']):null,
         ),
       );
     }
@@ -474,8 +480,10 @@ final class BuilderSavedAsset {
     required this.sceneKey,
     required this.assetId,
     required this.variationId,
+    this.text,
   });
 
+  final JsonMap? text;
   final String sceneKey;
   final String assetId;
   final String? variationId;

@@ -1,4 +1,5 @@
-use builder_render::RenderScene;
+use builder_render::{RenderScene, linear_color_to_rgb};
+use std::fmt::Write;
 
 pub fn write_3mf(
     scene: &RenderScene,
@@ -35,16 +36,24 @@ fn build_model_xml(scene: &RenderScene) -> Result<String, String> {
         return Err("Cannot encode empty 3MF scene".to_owned());
     }
 
+    if scene.index_count() == 0 { return Err("Cannot encode 3MF without triangles".into()); }
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>"#,
     );
-    let mut object_id = 1_u32;
+    let mut object_id = 2_u32;
+    // Standard 3MF core base-material resource, one entry per mesh.
+    out.push_str("<basematerials id=\"1\">");
+    for (i,mesh) in scene.meshes.iter().enumerate() {
+        let rgb = linear_color_to_rgb(mesh.material.color);
+        write!(out,r##"<base name="Material {}" displaycolor="#{:06X}FF"/>"##,i+1,rgb).unwrap();
+    }
+    out.push_str("</basematerials>");
 
-    for mesh in &scene.meshes {
+    for (material_index,mesh) in scene.meshes.iter().enumerate() {
         if mesh.indices.len() % 3 != 0 {
             return Err(format!("Mesh {} is not triangulated", mesh.name));
         }
-        out.push_str(&format!(r#"<object id="{object_id}" type="model"><mesh><vertices>"#));
+        out.push_str(&format!(r#"<object id="{object_id}" type="model" pid="1" pindex="{material_index}"><mesh><vertices>"#));
         for vertex in &mesh.vertices {
             let [x_m, y_m, z_m] = vertex.position;
             if !x_m.is_finite() || !y_m.is_finite() || !z_m.is_finite() {
@@ -53,6 +62,7 @@ fn build_model_xml(scene: &RenderScene) -> Result<String, String> {
             let x = x_m * 1000.0;
             let y = y_m * 1000.0;
             let z = z_m * 1000.0;
+            if ![x,y,z].iter().all(|v| v.is_finite()) { return Err("Print dimensions exceed numeric limits".into()); }
             out.push_str(&format!(r#"<vertex x="{x}" y="{y}" z="{z}"/>"#));
         }
         out.push_str("</vertices><triangles>");
@@ -69,11 +79,13 @@ fn build_model_xml(scene: &RenderScene) -> Result<String, String> {
         object_id += 1;
     }
 
-    out.push_str("</resources><build>");
-    for id in 1..object_id {
-        out.push_str(&format!(r#"<item objectid="{id}"/>"#));
+    // One build item prevents slicers from auto-arranging individual parts.
+    let assembly_id = object_id;
+    write!(out,r#"<object id="{assembly_id}" type="model" name="FreshBuilder Complete Model"><components>"#).unwrap();
+    for id in 2..object_id {
+        write!(out,r#"<component objectid="{id}"/>"#).unwrap();
     }
-    out.push_str("</build></model>");
+    write!(out,r#"</components></object></resources><build><item objectid="{assembly_id}"/></build></model>"#).unwrap();
     Ok(out)
 }
 
@@ -177,6 +189,7 @@ mod tests {
     fn model_xml_exports_engine_meters_as_millimeters() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "unit".into(),
                 vertices: vec![
                     RenderVertex { position: [0.1, 0.0, 0.0], ..RenderVertex::default() },
@@ -197,9 +210,30 @@ mod tests {
     }
 
     #[test]
+    fn exports_solid_material_colors_and_valid_resource_ids() {
+        let mut scene=RenderScene::default();
+        let mut mesh=RenderMesh::default();
+        mesh.vertices=vec![RenderVertex{position:[0.0,0.0,0.0],..Default::default()},RenderVertex{position:[0.1,0.0,0.0],..Default::default()},RenderVertex{position:[0.0,0.1,0.0],..Default::default()}];
+        mesh.indices=vec![0,1,2];
+        mesh.material.color=[1.0,0.0,0.0,1.0];
+        scene.meshes.push(mesh.clone());
+        mesh.material.color=[0.0,0.0,1.0,1.0];
+        scene.meshes.push(mesh);
+        let xml=build_model_xml(&scene).unwrap();
+        assert!(xml.contains("#FF0000FF"));
+        assert!(xml.contains("#0000FFFF"));
+        assert!(xml.contains(r#"id="2" type="model" pid="1" pindex="0""#));
+        assert!(xml.contains(r#"id="3" type="model" pid="1" pindex="1""#));
+        assert!(!xml.contains(r#"objectid="1""#));
+        assert!(xml.contains(r#"<component objectid="2"/><component objectid="3"/>"#));
+        assert!(xml.contains(r#"<build><item objectid="4"/></build>"#));
+    }
+
+    #[test]
     fn emits_zip_container_with_3mf_model() {
         let scene = RenderScene {
             meshes: vec![RenderMesh {
+                material: Default::default(),
                 name: "triangle".into(),
                 vertices: vec![
                     RenderVertex { position: [0.0, 0.0, 0.0], ..RenderVertex::default() },
