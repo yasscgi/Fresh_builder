@@ -91,7 +91,7 @@ class EditableTextTemplate {
       if(key is! String||key.isEmpty||_fonts.containsKey(key)) throw const FormatException('Invalid font key');
       _fonts[key]=_parseFont(f['glyphs']);fontNames[key]=f['name']?.toString()??key;
     }
-    if(data['bakedDefault']!=null) {_baked=EditableTextMesh.parse(jsonMap(data['bakedDefault']));}
+    if(data['bakedDefault']!=null) {_baked=EditableTextMesh.parse(jsonMap(data['bakedDefault']));_vertexBudget+=_baked!.positions.length~/3;if(_vertexBudget>250000)throw const FormatException('Text exceeds geometry budget');}
     final warp=jsonMap(data['modifierWarp']);
     if(warp.isNotEmpty) {
       final samples=warp['samples'];
@@ -135,13 +135,13 @@ class EditableTextTemplate {
   double bound(String key,double fallback,double lo,double hi) {
     final v=controls[key];return v is num && v.isFinite?v.toDouble().clamp(lo,hi).toDouble():fallback;
   }
-  double get letterMin=>bound('letterSpacingMinMm',-.6,-.6,0);
-  double get letterMax=>bound('letterSpacingMaxMm',.6,0,1.5);
+  double get letterMin=>bound('letterSpacingMinMm',-.6,-.6,1.5);
+  double get letterMax=>bound('letterSpacingMaxMm',.6,letterMin,1.5).clamp(letterMin,1.5).toDouble();
   double get wordMax=>bound('wordSpacingMaxMm',1.5,0,3);
-  double get sizeMin=>bound('sizeMinScale',.85,.8,1);
-  double get sizeMax=>bound('sizeMaxScale',1.15,1,1.25);
-  double get extrudeMin=>bound('extrudeMinScale',.25,.25,1);
-  double get extrudeMax=>bound('extrudeMaxScale',3,1,3);
+  double get sizeMin=>bound('sizeMinScale',.85,.8,1.25);
+  double get sizeMax=>bound('sizeMaxScale',1.15,sizeMin,1.25).clamp(sizeMin,1.25).toDouble();
+  double get extrudeMin=>bound('extrudeMinScale',.25,.25,3);
+  double get extrudeMax=>bound('extrudeMaxScale',3,extrudeMin,3).clamp(extrudeMin,3).toDouble();
   EditableTextStyle resolve(EditableTextStyle s)=>EditableTextStyle(value:s.value,font:_fonts.containsKey(s.font)?s.font:'original',letter:s.letter.clamp(letterMin,letterMax).toDouble(),word:s.word.clamp(0,wordMax).toDouble(),size:s.size.clamp(sizeMin,sizeMax).toDouble(),extrude:s.extrude.clamp(extrudeMin,extrudeMax).toDouble());
   EditableTextMesh build(EditableTextStyle input) {
     final s=resolve(input);

@@ -34,6 +34,7 @@ final class BuilderDesignPersistence {
             'category_id': entry.value.asset.categoryId,
             'category_slug': entry.value.asset.categorySlug,
             'role': entry.value.asset.role,
+            if(viewport.editableTextSettings.containsKey(entry.key)) 'text':Map<String,dynamic>.from(viewport.editableTextSettings[entry.key]!),
           },
       ],
       'asset_transforms': [
@@ -429,6 +430,7 @@ final class BuilderDesignSnapshot {
           sceneKey: sceneKey,
           assetId: assetId,
           variationId: row['variation_id']?.toString(),
+          text:row['text'] is Map?jsonMap(row['text']):null,
         ),
       );
     }
@@ -478,8 +480,10 @@ final class BuilderSavedAsset {
     required this.sceneKey,
     required this.assetId,
     required this.variationId,
+    this.text,
   });
 
+  final JsonMap? text;
   final String sceneKey;
   final String assetId;
   final String? variationId;

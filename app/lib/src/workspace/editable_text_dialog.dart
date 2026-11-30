@@ -48,7 +48,7 @@ class _EditableTextDialogState extends State<_EditableTextDialog> {
       const SizedBox(height:8),
       TextField(controller:_text,maxLength:t.maxLength,maxLines:1,onChanged:(_)=>_change(),decoration:const InputDecoration(border:OutlineInputBorder(),labelText:'Name')),
       const SizedBox(height:8),
-      DropdownButtonFormField<String>(initialValue:_style.font,decoration:const InputDecoration(labelText:'Font',border:OutlineInputBorder()),items:t.fontNames.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>_change(font:v),isExpanded:true),
+      DropdownButtonFormField<String>(key:ValueKey(_style.font),initialValue:_style.font,decoration:const InputDecoration(labelText:'Font',border:OutlineInputBorder()),items:t.fontNames.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>_change(font:v),isExpanded:true),
       const SizedBox(height:16),
       _slider('Letter spacing',_style.letter,t.letterMin,t.letterMax,(v)=>_change(letter:v),'${_style.letter.toStringAsFixed(2)} mm'),
       _slider('Word spacing',_style.word,0,t.wordMax,(v)=>_change(word:v),'${_style.word.toStringAsFixed(2)} mm'),

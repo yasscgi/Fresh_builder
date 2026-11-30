@@ -40,6 +40,7 @@ class NativeViewportController extends ChangeNotifier {
       <String, List<NativeSceneTransform>>{};
   final Map<String, NativeSceneTransform> _transformGestureOrigin =
       <String, NativeSceneTransform>{};
+  final Map<String, Map<String,dynamic>> editableTextSettings = {};
   final Map<String, NativeSceneTransform> _transformTargets = {};
   final Map<String, NativeSceneTransform> _pendingTransforms = {};
   final Map<String, Future<void>> _transformWriteTail =
@@ -65,6 +66,7 @@ class NativeViewportController extends ChangeNotifier {
     final session = _session;
     if (!ready || _importing || session == null) throw StateError('Load a model first.');
     await session.setMaterialColor(sceneKey: material.sceneKey, name: material.name, color: rgb, reset: reset);
+    if(editableTextSettings.containsKey(material.sceneKey)) editableTextSettings[material.sceneKey]!['color']=reset?material.originalColor:rgb;
     await _markTextureFrame();
     if (_textureError != null) throw StateError(_textureError!);
     if (!_disposed) notifyListeners();
@@ -545,6 +547,7 @@ class NativeViewportController extends ChangeNotifier {
     await _transformWriteTail[sceneKey];
     _transformTargets.remove(sceneKey);
     _pendingTransforms.remove(sceneKey);
+    editableTextSettings.remove(sceneKey);
     _pendingScenes.remove(sceneKey);
     _loadedSceneKeys.remove(sceneKey);
     _jointNamesByScene.remove(sceneKey);
@@ -567,6 +570,7 @@ class NativeViewportController extends ChangeNotifier {
     await Future.wait(_transformWriteTail.values.toList());
     _transformTargets.clear();
     _pendingTransforms.clear();
+    editableTextSettings.clear();
     _pendingScenes.clear();
     _loadedSceneKeys.clear();
     _jointNamesByScene.clear();

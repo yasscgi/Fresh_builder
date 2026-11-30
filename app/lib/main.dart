@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'src/workspace/editable_text_geometry.dart';
+import 'src/workspace/editable_text_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'src/cloud/native_print_export.dart';
 import 'dart:math' as math;
@@ -546,6 +549,14 @@ class _BuilderPageState extends State<BuilderPage> {
       for (final item in saved.assets) {
         final choice = _savedChoice(item);
         if (choice == null) continue;
+        if (_isEditableText(choice)) {
+          final template=EditableTextTemplate(choice.metadata['curveText']);
+          final style=EditableTextStyle.fromJson(item.text??{},template.defaultText);
+          final rgb=item.text?['color'];
+          await _loadEditableText(choice,style,sceneKey:item.sceneKey,color:rgb is int?rgb:null);
+          selected??=choice;
+          continue;
+        }
         final local = await cache.getOrDownload(choice);
         await _nativeViewport.upsertLocalScene(
           sceneKey: item.sceneKey,
@@ -1028,6 +1039,69 @@ class _BuilderPageState extends State<BuilderPage> {
     }
   }
 
+  bool _isEditableText(BuilderAssetChoice choice) => choice.asset.type == 'curve_text' || choice.metadata['curveText'] != null;
+
+  Future<void> _loadEditableText(BuilderAssetChoice choice, EditableTextStyle input, {String? sceneKey, int? color}) async {
+    final template=EditableTextTemplate(choice.metadata['curveText']);
+    final style=template.resolve(input);
+    final key=sceneKey??_nativeSceneKey(choice);
+    final same=_sceneSelections[key]?.selectionKey==choice.selectionKey && _nativeViewport.hasLoadedScene(key);
+    final previous=same?_nativeViewport.sceneTransform(key):null;
+    final previousColor=same?_nativeViewport.editableTextSettings[key]?['color']:null;
+    final rgb=color??(previousColor is int?previousColor:template.color);
+    final mesh=template.build(style);
+    final dir=await (await getTemporaryDirectory()).createTemp('freshbuilder-text-');
+    try {
+      final file=File('${dir.path}${Platform.pathSeparator}text.glb');
+      await file.writeAsBytes(encodeEditableTextGlb(mesh,rgb),flush:true);
+      await _nativeViewport.upsertLocalScene(sceneKey:key,path:file.path,metersPerUnit:1);
+      if(!_nativeViewport.hasLoadedScene(key)) throw StateError('Editable text did not reach the viewport.');
+      _sceneSelections[key]=choice;
+      _nativeViewport.editableTextSettings[key]={...style.toJson(),'color':rgb};
+      if(previous!=null) await _nativeViewport.setSceneTransform(sceneKey:key,transform:previous);
+    } finally {try{await dir.delete(recursive:true);}catch(_){}}
+  }
+
+  Future<void> _editText(BuilderAssetChoice choice) async {
+    if(_printExportActive||_workspace.busy||_workspace.navigationLocked||_assetLoading||_cloudLoading) return;
+    final key=_nativeSceneKey(choice);
+    try {
+      final template=EditableTextTemplate(choice.metadata['curveText']);
+      final saved=_sceneSelections[key]?.selectionKey==choice.selectionKey?_nativeViewport.editableTextSettings[key]:null;
+      final initial=EditableTextStyle.fromJson(saved??{},template.defaultText);
+      final style=await showEditableTextDialog(context,title:choice.name,template:template,initial:initial);
+      if(!mounted||style==null) return;
+      setState(()=>_assetLoading=true);
+      _workspace.setBusy(true,status:'Building printable text…');
+      await _loadEditableText(choice,style);
+      if(!mounted)return;
+      setState((){_selectedAsset=choice;_cachedAsset=null;_assetError=null;});
+      _workspace.setBusy(false,status:'Text updated · ${style.value}');
+      _scheduleLocalAutosave();
+    }catch(error){
+      if(mounted){setState(()=>_assetError=error.toString());_workspace.setBusy(false,status:'Text could not be applied');}
+    }finally{if(mounted)setState(()=>_assetLoading=false);}
+  }
+
+  Future<void> _preloadEditableText(BuilderCloudData data) async {
+    final occupied=<String>{};
+    for(final asset in data.assets.where((a)=>a.type=='curve_text')) {
+      for(final variation in asset.variations.isEmpty?[null]:asset.variations) {
+        final choice=BuilderAssetChoice(asset:asset,variation:variation);
+        final key=_nativeSceneKey(choice);
+        if(occupied.contains(key)||_sceneSelections.containsKey(key))continue;
+        try{
+          final template=EditableTextTemplate(choice.metadata['curveText']);
+          _workspace.setBusy(true,status:'Loading editable text…');
+          await _loadEditableText(choice,EditableTextStyle(value:template.defaultText));
+          occupied.add(key);
+        }catch(error){NativeViewportController.traceLoadStage('Skipped editable text template: ${error.runtimeType}');}
+      }
+    }
+    if(mounted && occupied.isNotEmpty){_workspace.setBusy(false,status:'Editable text ready');_scheduleLocalAutosave();}
+    else if(mounted&&_workspace.busy){_workspace.setBusy(false,status:'Text templates unavailable');}
+  }
+
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
     if (_printExportActive) return;
     if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
@@ -1035,6 +1109,7 @@ class _BuilderPageState extends State<BuilderPage> {
       await _applyPoseChoice(choice);
       return;
     }
+    if (_isEditableText(choice)) { await _editText(choice); return; }
     final selectionKey = choice.selectionKey;
     final existingKey = _nativeSceneKey(choice);
     if (_sceneSelections[existingKey]?.selectionKey == selectionKey && _nativeViewport.hasLoadedScene(existingKey)) {
@@ -1049,12 +1124,6 @@ class _BuilderPageState extends State<BuilderPage> {
       _assetLoading = choice.asset.type != 'pose';
     });
     _workspace.setBusy(choice.asset.type != 'pose', status: 'Preparing ${choice.name}');
-
-    if (choice.asset.type == 'curve_text') {
-      setState(() { _assetLoading = false; _assetError = 'This asset editor is available on FreshSTL.com; desktop support is pending.'; });
-      _workspace.setBusy(false, status: 'Use the web Builder for this asset type');
-      return;
-    }
 
     final cache = _assetCache;
     if (cache == null) {
@@ -1094,6 +1163,7 @@ class _BuilderPageState extends State<BuilderPage> {
       }
       setState(() { _assetLoading = false; _cloudError = null; });
       _sceneSelections[nativeSceneKey] = choice;
+      _nativeViewport.editableTextSettings.remove(nativeSceneKey);
       if (_nativeRig.snapshot?.preset.isNotEmpty == true && _nativeViewport.hasLoadedScene(_baseCharacterSceneKey)) {
         await _nativeRig.syncViewport(_nativeViewport,_baseCharacterSceneKey);
       }
@@ -1302,6 +1372,7 @@ class _BuilderPageState extends State<BuilderPage> {
       }
       await _preloadBaseCharacter(data);
       if (mounted && (_sceneSelections.isNotEmpty || data.config?.mode == 'static')) await _preloadDefaultAssets(data);
+      if (mounted && _sceneSelections.isNotEmpty) await _preloadEditableText(data);
       if (mounted) setState(() => _cloudLoading = false);
     } catch (error) {
       if (!mounted || _selectedProduct?.id != product.id) return;
