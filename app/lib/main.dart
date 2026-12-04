@@ -15,6 +15,7 @@ import 'src/cloud/builder_cloud_models.dart';
 import 'src/cloud/builder_cloud_repository.dart';
 import 'src/cloud/builder_product_repository.dart';
 import 'src/cloud/cloud_account_button.dart';
+import 'src/cloud/cloud_admin_upload_button.dart';
 import 'src/cloud/freshstl_login_gate.dart';
 import 'src/cloud/cloud_asset_dock.dart';
 import 'src/cloud/cloud_product_picker_button.dart';
@@ -1948,6 +1949,7 @@ class _TopBar extends StatelessWidget {
             _HeaderIconButton(icon: Theme.of(context).brightness == Brightness.dark
               ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
               tooltip: 'Switch light / dark theme', onPressed: onToggleTheme),
+            CloudAdminUploadButton(cloudReady: cloudReady),
             CloudAccountButton(cloudReady: cloudReady),
           ]),
         );
