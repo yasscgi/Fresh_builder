@@ -150,6 +150,7 @@ class _BuilderPageState extends State<BuilderPage> {
   bool _cloudLoading = false;
   bool _assetLoading = false;
   bool _printExportActive = false;
+  bool _restoringDesign = false;
   String? _cloudError;
   String? _assetError;
   static const _persistence = BuilderDesignPersistence();
@@ -192,7 +193,7 @@ class _BuilderPageState extends State<BuilderPage> {
 
   void _scheduleLocalAutosave() {
     final product = _selectedProduct;
-    if (product == null || _sceneSelections.isEmpty) return;
+    if (product == null || _sceneSelections.isEmpty || _cloudLoading || _restoringDesign) return;
 
     _autosave.schedule(
       productId: product.id,
@@ -481,31 +482,11 @@ class _BuilderPageState extends State<BuilderPage> {
   BuilderAssetChoice? _savedChoice(BuilderSavedAsset saved) {
     final data = _cloudData;
     if (data == null) return null;
-
-    BuilderCloudAsset? asset;
-    for (final candidate in data.assets) {
-      if (candidate.id == saved.assetId) {
-        asset = candidate;
-        break;
-      }
-    }
-    if (asset == null) return null;
-
-    BuilderCloudVariation? variation;
-    final variationId = saved.variationId;
-    if (variationId != null && variationId.isNotEmpty) {
-      for (final candidate in asset.variations) {
-        if (candidate.id == variationId) {
-          variation = candidate;
-          break;
-        }
-      }
-    }
-    return BuilderAssetChoice(asset: asset, variation: variation);
+    return resolveSavedAssetChoice(data.assets, saved.assetId, saved.variationId);
   }
 
   Future<void> _restoreCurrentDesign() async {
-    if (_printExportActive) return;
+    if (_printExportActive || _restoringDesign || _cloudLoading || _assetLoading || _workspace.busy || _workspace.navigationLocked) return;
     final product = _selectedProduct;
     final cache = _assetCache;
     if (product == null || cache == null || _cloudData == null) {
@@ -513,6 +494,7 @@ class _BuilderPageState extends State<BuilderPage> {
       return;
     }
 
+    _restoringDesign = true;
     _workspace.setBusy(true, status: 'Restoring Design v5…');
     try {
       final choice = await showBuilderSavedDesignPicker(
@@ -540,6 +522,27 @@ class _BuilderPageState extends State<BuilderPage> {
         return;
       }
 
+      // Resolve and download every saved model before touching the live scene.
+      // An outdated design must not clear the current project or swap variants.
+      final choices = <String, BuilderAssetChoice>{};
+      final localModels = <String, CachedBuilderAsset>{};
+      for (final item in saved.assets) {
+        final choice = _savedChoice(item);
+        if (choice == null) {
+          throw StateError('Saved asset or variation is unavailable: ${item.assetId} / ${item.variationId ?? "base"}');
+        }
+        if (choices.containsKey(item.sceneKey)) {
+          throw StateError('Duplicate saved scene: ${item.sceneKey}');
+        }
+        choices[item.sceneKey] = choice;
+        if (!_isEditableText(choice)) {
+          localModels[item.sceneKey] = await cache.getOrDownload(choice);
+          if (!mounted) return;
+        }
+      }
+
+      await _autosave.cancelAndDrain();
+      if (!mounted) return;
       await _nativeRig.reset();
       _workspace.cancelPoseGesture();
       _workspace.cancelAssetTransformGesture();
@@ -548,8 +551,7 @@ class _BuilderPageState extends State<BuilderPage> {
 
       BuilderAssetChoice? selected;
       for (final item in saved.assets) {
-        final choice = _savedChoice(item);
-        if (choice == null) continue;
+        final choice = choices[item.sceneKey]!;
         if (_isEditableText(choice)) {
           final template=EditableTextTemplate(choice.metadata['curveText']);
           final style=EditableTextStyle.fromJson(item.text??{},template.defaultText);
@@ -558,7 +560,7 @@ class _BuilderPageState extends State<BuilderPage> {
           selected??=choice;
           continue;
         }
-        final local = await cache.getOrDownload(choice);
+        final local = localModels[item.sceneKey]!;
         await _nativeViewport.upsertLocalScene(
           sceneKey: item.sceneKey,
           path: local.file.path,
@@ -603,9 +605,12 @@ class _BuilderPageState extends State<BuilderPage> {
         false,
         status: 'Design v5 restored · ${_sceneSelections.length} scenes',
       );
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
-      _workspace.setBusy(false, status: 'Design restore failed');
+      setState(() => _assetError = 'Design restore failed: $error');
+      _workspace.setBusy(false, status: 'Design restore failed: $error');
+    } finally {
+      _restoringDesign = false;
     }
   }
 
@@ -1178,7 +1183,7 @@ class _BuilderPageState extends State<BuilderPage> {
 
   Future<void> _selectAsset(BuilderAssetChoice choice) async {
     if (_printExportActive) return;
-    if (_cloudLoading || _assetLoading || _workspace.navigationLocked) return;
+    if (_cloudLoading || _assetLoading || _restoringDesign || _workspace.busy || _workspace.navigationLocked) return;
     if (choice.asset.type == 'pose' || choice.asset.role == 'pose') {
       await _applyPoseChoice(choice);
       return;
@@ -1419,7 +1424,7 @@ class _BuilderPageState extends State<BuilderPage> {
 
   Future<void> _openProduct(BuilderProductSummary product) async {
     if (_printExportActive) return;
-    if (_cloudLoading || _assetLoading || _workspace.navigationLocked || !mounted) return;
+    if (_cloudLoading || _assetLoading || _restoringDesign || _workspace.busy || _workspace.navigationLocked || !mounted) return;
     setState(() {
       _selectedProduct = product;
       _cloudLoading = true;
@@ -1433,7 +1438,8 @@ class _BuilderPageState extends State<BuilderPage> {
     });
 
     try {
-      _autosave.cancel();
+      await _autosave.cancelAndDrain();
+      if (!mounted) return;
       await _nativeRig.reset();
       if (!mounted) return;
       _workspace.cancelPoseGesture();

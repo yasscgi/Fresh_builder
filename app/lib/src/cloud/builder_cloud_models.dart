@@ -202,3 +202,25 @@ final class BuilderCloudData {
   final List<JsonMap> jointStandards;
   final List<JsonMap> surfaceZones;
 }
+
+/// Resolve persisted selections by exact identity. A removed variation must
+/// never silently turn into the parent asset or another variation.
+BuilderAssetChoice? resolveSavedAssetChoice(
+  Iterable<BuilderCloudAsset> assets,
+  String assetId,
+  String? variationId,
+) {
+  for (final asset in assets) {
+    if (asset.id != assetId) continue;
+    if (variationId == null || variationId.isEmpty) {
+      return BuilderAssetChoice(asset: asset);
+    }
+    for (final variation in asset.variations) {
+      if (variation.id == variationId) {
+        return BuilderAssetChoice(asset: asset, variation: variation);
+      }
+    }
+    return null;
+  }
+  return null;
+}

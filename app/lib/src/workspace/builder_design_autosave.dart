@@ -103,6 +103,12 @@ final class BuilderDesignAutosaveController {
     _timer = null;
   }
 
+  /// Wait for any already-started write before changing the live rig/scene.
+  Future<void> cancelAndDrain() async {
+    cancel();
+    await _writeTail;
+  }
+
   void dispose() {
     cancel();
   }
